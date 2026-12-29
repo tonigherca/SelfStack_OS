@@ -5,6 +5,7 @@ import type {
   ObservedIdentity,
   Recognition,
   StudioDraft,
+  VisualIdentity,
   WorkBucket,
   WorkSeed,
 } from "@/core/domain/types";
@@ -35,6 +36,7 @@ export interface WorkspaceState {
   drafts: StudioDraft[];
   workBuckets: WorkBucket[];
   workSeeds: WorkSeed[];
+  visualIdentity: VisualIdentity;
   usageLogs: UsageEntry[];
   onboardingCompleted: boolean;
   preferredEngine: "nova" | "claude";
@@ -118,6 +120,11 @@ export function createEmptyWorkspace(): WorkspaceState {
       },
     ],
     workSeeds: [],
+    visualIdentity: {
+      mood: "warm_paper",
+      portraitStyle: "monogram",
+      handle: "",
+    },
     usageLogs: [],
     onboardingCompleted: false,
     preferredEngine: "nova",
@@ -138,6 +145,11 @@ export function createDemoWorkspace(): WorkspaceState {
     drafts: SAMPLE_FOUNDER.drafts,
     workBuckets: SAMPLE_FOUNDER.workBuckets,
     workSeeds: SAMPLE_FOUNDER.workSeeds,
+    visualIdentity: {
+      mood: "warm_paper",
+      portraitStyle: "monogram",
+      handle: "@mlind_pg",
+    },
     usageLogs: [],
     onboardingCompleted: true,
     preferredEngine: "nova",

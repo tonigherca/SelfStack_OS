@@ -200,3 +200,47 @@ export interface WorkSeed {
   status: "unread" | "briefed" | "graduated" | "archived";
   createdAt: string;
 }
+
+export type VisualMood =
+  | "warm_paper"
+  | "obsidian_ink"
+  | "editorial_sage"
+  | "cobalt_blueprint";
+
+export type PortraitStyle =
+  | "monochrome"
+  | "editorial_warm"
+  | "clean_studio"
+  | "monogram";
+
+export interface VisualIdentity {
+  mood: VisualMood;
+  portraitStyle: PortraitStyle;
+  handle: string;
+  photoDataUrl?: string;
+}
+
+export interface PostVisualSpec {
+  recommendedLayout: "contrast" | "quote" | "flow" | "before_after";
+  kicker: string;
+  headline: string;
+  contrast: {
+    leftLabel: string;
+    leftPoints: string[];
+    rightLabel: string;
+    rightPoints: string[];
+  };
+  quote: {
+    text: string;
+    subtext: string;
+  };
+  flow: {
+    steps: Array<{ number: string; title: string; detail: string }>;
+  };
+  beforeAfter: {
+    beforeTitle: string;
+    beforeBody: string;
+    afterTitle: string;
+    afterBody: string;
+  };
+}

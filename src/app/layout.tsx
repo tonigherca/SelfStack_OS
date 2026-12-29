@@ -24,9 +24,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${fraunces.variable} ${dmMono.variable} dark h-full antialiased`}
+      data-theme="paper"
+      className={`${fraunces.variable} ${dmMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-background text-foreground selection:bg-ivory/15 selection:text-ivory">
+      <body className="min-h-full flex flex-col bg-background text-foreground selection:bg-accent/20 selection:text-foreground">
         {children}
       </body>
     </html>

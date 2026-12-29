@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Download, RefreshCw, Trash2, CheckCircle2 } from "lucide-react";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { exportFoundationMarkdown } from "@/core/export/markdown";
 import { getBackendClient, hasBackendConfig } from "@/lib/backend-client";
 import {
@@ -110,7 +111,8 @@ export default function SettingsPage() {
           <span className="h-2 w-2 rounded-full bg-accent" />
           <span className="text-xs uppercase tracking-[0.22em]">SelfStack</span>
         </Link>
-        <div className="flex items-center gap-5 text-xs text-muted">
+        <div className="flex items-center gap-4 text-xs text-muted">
+          <ThemeToggle />
           <Link href="/onboarding" className="hover:text-foreground">
             Onboarding
           </Link>

@@ -26,10 +26,15 @@ import {
   X,
   FolderKanban,
   Inbox,
+  Image as ImageIcon,
 } from "lucide-react";
 import { exportFoundationMarkdown } from "@/core/export/markdown";
 import { WorkStackSurface } from "@/components/studio/WorkStackSurface";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { FounderIdentityCard } from "@/components/visuals/FounderIdentityCard";
+import { PostVisualStudio } from "@/components/visuals/PostVisualStudio";
 import type {
+  PostVisualSpec,
   Recognition,
   RichnessLevel,
   StudioDraft,
@@ -109,6 +114,9 @@ function StudioInner() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
+  const [visualBusy, setVisualBusy] = useState(false);
+  const [activeVisualSpec, setActiveVisualSpec] =
+    useState<PostVisualSpec | null>(null);
 
   // Seedfeed Drop & New Work Bucket state
   const [seedDropOpen, setSeedDropOpen] = useState(false);
@@ -593,6 +601,37 @@ function StudioInner() {
     }
   }
 
+  async function handleGeneratePostVisual() {
+    if (!activeDraft || visualBusy) return;
+    setError(null);
+    setVisualBusy(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/visuals/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({
+          title: activeDraft.title,
+          content: activeDraft.content,
+          povStatement: workspace.skeleton.voiceDraft.povStatement,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Could not generate post visual.");
+        return;
+      }
+      recordUsage(json.usage);
+      setActiveVisualSpec(json.spec);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not generate post visual.",
+      );
+    } finally {
+      setVisualBusy(false);
+    }
+  }
+
   async function handleRunVoiceDrift() {
     if (!activeDraft) return;
     setError(null);
@@ -1015,7 +1054,8 @@ function StudioInner() {
           )}
         </div>
 
-        <div className="flex items-center gap-4 text-[11px]">
+        <div className="flex items-center gap-3 text-[11px]">
+          <ThemeToggle compact />
           {/* Nova Pro vs Claude 5.5 Live Switcher */}
           <div className="hidden items-center border border-border sm:flex">
             <button
@@ -1489,6 +1529,20 @@ function StudioInner() {
                   </button>
                   <button
                     type="button"
+                    disabled={visualBusy}
+                    onClick={handleGeneratePostVisual}
+                    className="inline-flex items-center gap-1.5 border border-border-strong px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-foreground hover:border-accent disabled:opacity-50"
+                    title="Generate a Figma-free editorial infographic from this draft"
+                  >
+                    {visualBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ImageIcon className="h-3.5 w-3.5 text-accent" />
+                    )}
+                    Post Visual
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleCopyDraft}
                     className="inline-flex items-center gap-1.5 border border-border-strong px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-muted hover:border-foreground hover:text-foreground"
                   >
@@ -1637,6 +1691,24 @@ function StudioInner() {
                     Ask Conductor →
                   </button>
                 </div>
+              )}
+
+              {/* Figma-Free Post Visual Studio */}
+              {activeVisualSpec && (
+                <PostVisualStudio
+                  spec={activeVisualSpec}
+                  displayName={workspace.displayName}
+                  visualIdentity={
+                    workspace.visualIdentity ?? {
+                      mood: "warm_paper",
+                      portraitStyle: "monogram",
+                      handle: workspace.githubUsername
+                        ? `@${workspace.githubUsername}`
+                        : "@founder",
+                    }
+                  }
+                  onClose={() => setActiveVisualSpec(null)}
+                />
               )}
 
               {/* Voice Drift Detector Results (Titan Embeddings V2 + Nova 2 Lite) */}
@@ -1818,6 +1890,38 @@ function StudioInner() {
                   {workspace.skeleton.proof.capabilitySignature ||
                     "Capture proof moments in the Shaping Wizard or through the Conductor."}
                 </p>
+              </section>
+
+              {/* Visual Identity Card (Brand Birth & Mood) */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-[11px] uppercase tracking-[0.18em] text-accent">
+                    Visual Identity Card
+                  </h2>
+                  <span className="text-[10px] text-muted">
+                    Styles all Studio post visuals
+                  </span>
+                </div>
+                <FounderIdentityCard
+                  displayName={workspace.displayName || "Founder"}
+                  povStatement={workspace.skeleton.voiceDraft.povStatement}
+                  bioBackbone={workspace.skeleton.voiceDraft.bioBackbone}
+                  visualIdentity={
+                    workspace.visualIdentity ?? {
+                      mood: "warm_paper",
+                      portraitStyle: "monogram",
+                      handle: workspace.githubUsername
+                        ? `@${workspace.githubUsername}`
+                        : "@founder",
+                    }
+                  }
+                  onChange={(nextVisual) =>
+                    setWorkspace((prev) => ({
+                      ...prev,
+                      visualIdentity: nextVisual,
+                    }))
+                  }
+                />
               </section>
 
               {/* Conductor Recognitions (Discard-over-Confirm) */}

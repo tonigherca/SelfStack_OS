@@ -1,6 +1,20 @@
 @import "tailwindcss";
 
-:root {
+/* Default: Warm Paper — light, airy, breathable editorial canvas */
+:root,
+[data-theme="paper"] {
+  --background: #faf8f5;
+  --surface: #f3efe8;
+  --surface-elevated: #ffffff;
+  --border: rgba(24, 24, 27, 0.09);
+  --border-strong: rgba(24, 24, 27, 0.2);
+  --foreground: #18181b;
+  --muted: #6b665e;
+  --accent: #9a5b2f;
+}
+
+/* Optional: Dark Obsidian editorial theme */
+[data-theme="obsidian"] {
   --background: #09090b;
   --surface: #111114;
   --surface-elevated: #18181c;
@@ -29,6 +43,9 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-mono), ui-monospace, monospace;
+  transition:
+    background-color 220ms ease,
+    color 220ms ease;
 }
 
 .font-editorial {

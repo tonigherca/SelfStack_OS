@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 export default function HomePage() {
   return (
@@ -11,7 +12,8 @@ export default function HomePage() {
             SelfStack
           </span>
         </div>
-        <div className="flex items-center gap-6 text-xs text-muted">
+        <div className="flex items-center gap-5 text-xs text-muted">
+          <ThemeToggle />
           <Link
             href="/studio?demo=1"
             className="hidden sm:inline hover:text-foreground"

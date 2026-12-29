@@ -22,6 +22,8 @@ import type {
   RichnessLevel,
 } from "@/core/domain/types";
 import { BrandSkeletonPanel } from "@/components/onboarding/BrandSkeletonPanel";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { FounderIdentityCard } from "@/components/visuals/FounderIdentityCard";
 import { getAuthHeaders } from "@/lib/backend-client";
 import {
   createDemoWorkspace,
@@ -46,7 +48,8 @@ type BeatId =
   | "contrarian"
   | "reference"
   | "proof"
-  | "reveal";
+  | "reveal"
+  | "visual";
 
 const BEATS: Array<{ id: BeatId; label: string; skeletonLayer: number }> = [
   { id: "trace", label: "One trace", skeletonLayer: 0 },
@@ -60,6 +63,7 @@ const BEATS: Array<{ id: BeatId; label: string; skeletonLayer: number }> = [
   { id: "reference", label: "Context", skeletonLayer: 3 },
   { id: "proof", label: "Proof", skeletonLayer: 4 },
   { id: "reveal", label: "Voice Draft", skeletonLayer: 5 },
+  { id: "visual", label: "Visual Identity", skeletonLayer: 5 },
 ];
 
 type MirrorVerdict = "yes" | "partly" | "no" | null;
@@ -521,11 +525,12 @@ export default function OnboardingPage() {
           </span>
         </Link>
 
-        <div className="flex items-center gap-5 text-[11px] text-muted">
+        <div className="flex items-center gap-4 text-[11px] text-muted">
           <span className="hidden sm:inline tracking-[0.14em]">
             {String(beatIndex + 1).padStart(2, "0")} /{" "}
             {String(BEATS.length).padStart(2, "0")} · {currentBeat.label}
           </span>
+          <ThemeToggle compact />
           <button
             type="button"
             onClick={() => setSkeletonOpen(true)}
@@ -1700,6 +1705,67 @@ export default function OnboardingPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-4 pt-4">
+              <button
+                type="button"
+                onClick={nextBeat}
+                className="inline-flex items-center gap-2.5 border border-foreground bg-foreground px-6 py-3.5 text-xs uppercase tracking-[0.18em] text-background transition-colors hover:bg-transparent hover:text-foreground"
+              >
+                Give it a Visual Face
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={busyAction === "enter_studio"}
+                onClick={handleFinishAndEnterStudio}
+                className="border border-border-strong px-4 py-3.5 text-xs uppercase tracking-[0.14em] text-muted transition-colors hover:border-foreground hover:text-foreground disabled:opacity-50"
+              >
+                {busyAction === "enter_studio"
+                  ? "Preparing Studio…"
+                  : "Skip straight to Studio →"}
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* BEAT 11: VISUAL IDENTITY BIRTH MOMENT */}
+        {currentBeat.id === "visual" && (
+          <section className="space-y-6">
+            <div className="space-y-2">
+              <p className="text-[10px] uppercase tracking-[0.26em] text-accent/90">
+                Visual Identity · Making It Real
+              </p>
+              <h1 className="font-editorial text-3xl font-light sm:text-4xl">
+                Once it has a name and a face, it becomes a thing.
+              </h1>
+              <p className="text-xs text-muted">
+                Upload a photo or keep your monogram, pick your visual mood, and
+                download your Founder Identity Card. This palette also styles
+                every post visual you create in Studio.
+              </p>
+            </div>
+
+            <FounderIdentityCard
+              displayName={workspace.displayName || "Your Name"}
+              povStatement={workspace.skeleton.voiceDraft.povStatement}
+              bioBackbone={workspace.skeleton.voiceDraft.bioBackbone}
+              visualIdentity={
+                workspace.visualIdentity ?? {
+                  mood: "warm_paper",
+                  portraitStyle: "monogram",
+                  handle: workspace.githubUsername
+                    ? `@${workspace.githubUsername}`
+                    : "",
+                }
+              }
+              onChange={(nextVisual) =>
+                setWorkspace((prev) => ({
+                  ...prev,
+                  visualIdentity: nextVisual,
+                }))
+              }
+            />
+
+            <div className="flex flex-wrap items-center gap-4 pt-2">
               <button
                 type="button"
                 disabled={busyAction === "enter_studio"}
