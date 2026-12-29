@@ -11,10 +11,10 @@ import { collectPublicSignals } from "@/core/extraction/github";
 import { DRAFT_IDENTITY_EXTRACTION_SYSTEM_PROMPT } from "@/core/extraction/prompt";
 import type { ObservedIdentity } from "@/core/domain/types";
 import {
-  checkRateLimit,
-  getClientRateKey,
-  getRequestUser,
-} from "@/lib/server-auth";
+  enforceBedrockGuard,
+  guardHeaders,
+  recordServerBedrockSpend,
+} from "@/lib/server-guard";
 
 const ExtractRequestSchema = z.object({
   singleInput: z.string().max(8000).optional(),
@@ -63,14 +63,8 @@ function parseSmartInput(raw?: string): {
 
 export async function POST(request: NextRequest) {
   try {
-    const user = await getRequestUser(request);
-    const rate = checkRateLimit(getClientRateKey(request, user));
-    if (!rate.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit reached. Please try again in an hour." },
-        { status: 429 },
-      );
-    }
+    const guard = await enforceBedrockGuard(request, "heavy");
+    if (!guard.allowed && guard.response) return guard.response;
 
     const body = await request.json();
     const parsed = ExtractRequestSchema.safeParse(body);
@@ -222,24 +216,38 @@ Return ONLY valid JSON:
       (extractRes.usage?.outputTokens ?? 0) +
       (mirrorRes.usage?.outputTokens ?? 0);
 
-    return NextResponse.json({
-      observedIdentity,
-      firstImpression,
-      detectedType: smart.detectedType ?? "github",
-      githubStats: bundle.githubStats ?? null,
-      usage: {
-        modelId,
-        tier,
-        operation: "signal_extraction_mirror",
-        inputTokens,
-        outputTokens,
-        estimatedCostUsd: estimateBedrockCostUsd(
+    const estimatedCostUsd = estimateBedrockCostUsd(
+      modelId,
+      inputTokens,
+      outputTokens,
+    );
+    recordServerBedrockSpend({
+      rateKey: guard.rateKey,
+      ownerId: guard.user?.id,
+      routeKind: "heavy",
+      modelId,
+      inputTokens,
+      outputTokens,
+      estimatedCostUsd,
+    });
+
+    return NextResponse.json(
+      {
+        observedIdentity,
+        firstImpression,
+        detectedType: smart.detectedType ?? "github",
+        githubStats: bundle.githubStats ?? null,
+        usage: {
           modelId,
+          tier,
+          operation: "signal_extraction_mirror",
           inputTokens,
           outputTokens,
-        ),
+          estimatedCostUsd,
+        },
       },
-    });
+      { headers: guardHeaders(guard) },
+    );
   } catch (err) {
     console.error("[/api/extract] error:", err);
     return NextResponse.json(

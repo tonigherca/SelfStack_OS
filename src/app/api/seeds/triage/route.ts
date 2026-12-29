@@ -8,10 +8,10 @@ import {
   getModelId,
 } from "@/core/ai/bedrock";
 import {
-  checkRateLimit,
-  getClientRateKey,
-  getRequestUser,
-} from "@/lib/server-auth";
+  enforceBedrockGuard,
+  guardHeaders,
+  recordServerBedrockSpend,
+} from "@/lib/server-guard";
 
 const TriageSchema = z.object({
   rawText: z.string().min(8).max(5000),
@@ -53,14 +53,8 @@ function isSafeWebhookUrl(raw?: string): string | null {
 
 export async function POST(request: NextRequest) {
   try {
-    const user = await getRequestUser(request);
-    const rate = checkRateLimit(getClientRateKey(request, user));
-    if (!rate.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit reached. Please try again shortly." },
-        { status: 429 },
-      );
-    }
+    const guard = await enforceBedrockGuard(request, "light");
+    if (!guard.allowed && guard.response) return guard.response;
 
     const body = await request.json();
     const parsed = TriageSchema.safeParse(body);
@@ -145,24 +139,38 @@ Return ONLY valid JSON:
     const inputTokens = usage?.inputTokens ?? 0;
     const outputTokens = usage?.outputTokens ?? 0;
 
-    return NextResponse.json({
-      triage: {
-        ...result,
-        destination,
-      },
-      usage: {
-        modelId,
-        tier: "fast",
-        operation: `seed_triage_${destination}`,
-        inputTokens,
-        outputTokens,
-        estimatedCostUsd: estimateBedrockCostUsd(
+    const estimatedCostUsd = estimateBedrockCostUsd(
+      modelId,
+      inputTokens,
+      outputTokens,
+    );
+    recordServerBedrockSpend({
+      rateKey: guard.rateKey,
+      ownerId: guard.user?.id,
+      routeKind: "light",
+      modelId,
+      inputTokens,
+      outputTokens,
+      estimatedCostUsd,
+    });
+
+    return NextResponse.json(
+      {
+        triage: {
+          ...result,
+          destination,
+        },
+        usage: {
           modelId,
+          tier: "fast",
+          operation: `seed_triage_${destination}`,
           inputTokens,
           outputTokens,
-        ),
+          estimatedCostUsd,
+        },
       },
-    });
+      { headers: guardHeaders(guard) },
+    );
   } catch (err) {
     console.error("[/api/seeds/triage] error:", err);
     return NextResponse.json(

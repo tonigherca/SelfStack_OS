@@ -8,10 +8,10 @@ import {
   getModelId,
 } from "@/core/ai/bedrock";
 import {
-  checkRateLimit,
-  getClientRateKey,
-  getRequestUser,
-} from "@/lib/server-auth";
+  enforceBedrockGuard,
+  guardHeaders,
+  recordServerBedrockSpend,
+} from "@/lib/server-guard";
 
 const ConductorSchema = z.object({
   message: z.string().min(1).max(4000),
@@ -33,14 +33,8 @@ const ConductorSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    const user = await getRequestUser(request);
-    const rate = checkRateLimit(getClientRateKey(request, user));
-    if (!rate.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit reached. Please try again shortly." },
-        { status: 429 },
-      );
-    }
+    const guard = await enforceBedrockGuard(request, "heavy");
+    if (!guard.allowed && guard.response) return guard.response;
 
     const body = await request.json();
     const parsed = ConductorSchema.safeParse(body);
@@ -129,22 +123,36 @@ ONLY when the user asks to rewrite, cut, or sharpen draft text, set "suggestedDr
     const inputTokens = usage?.inputTokens ?? 0;
     const outputTokens = usage?.outputTokens ?? 0;
 
-    return NextResponse.json({
-      ...result,
-      mode: result.mode ?? mode,
-      usage: {
-        modelId,
-        tier,
-        operation: `conductor_${mode}`,
-        inputTokens,
-        outputTokens,
-        estimatedCostUsd: estimateBedrockCostUsd(
+    const estimatedCostUsd = estimateBedrockCostUsd(
+      modelId,
+      inputTokens,
+      outputTokens,
+    );
+    recordServerBedrockSpend({
+      rateKey: guard.rateKey,
+      ownerId: guard.user?.id,
+      routeKind: "heavy",
+      modelId,
+      inputTokens,
+      outputTokens,
+      estimatedCostUsd,
+    });
+
+    return NextResponse.json(
+      {
+        ...result,
+        mode: result.mode ?? mode,
+        usage: {
           modelId,
+          tier,
+          operation: `conductor_${mode}`,
           inputTokens,
           outputTokens,
-        ),
+          estimatedCostUsd,
+        },
       },
-    });
+      { headers: guardHeaders(guard) },
+    );
   } catch (err) {
     console.error("[/api/conductor] error:", err);
     return NextResponse.json(

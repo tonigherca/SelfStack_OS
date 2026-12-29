@@ -10,10 +10,10 @@ import {
   getModelId,
 } from "@/core/ai/bedrock";
 import {
-  checkRateLimit,
-  getClientRateKey,
-  getRequestUser,
-} from "@/lib/server-auth";
+  enforceBedrockGuard,
+  guardHeaders,
+  recordServerBedrockSpend,
+} from "@/lib/server-guard";
 
 const VoiceDriftSchema = z.object({
   draftContent: z.string().min(20).max(8000),
@@ -29,14 +29,8 @@ const VoiceDriftSchema = z.object({
  */
 export async function POST(request: NextRequest) {
   try {
-    const user = await getRequestUser(request);
-    const rate = checkRateLimit(getClientRateKey(request, user));
-    if (!rate.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit reached. Please try again shortly." },
-        { status: 429 },
-      );
-    }
+    const guard = await enforceBedrockGuard(request, "light");
+    if (!guard.allowed && guard.response) return guard.response;
 
     const body = await request.json();
     const parsed = VoiceDriftSchema.safeParse(body);
@@ -133,24 +127,38 @@ Return ONLY valid JSON:
         outputTokens,
       ) + estimateBedrockCostUsd(embeddingModelUsed, embedTokens, 0);
 
-    return NextResponse.json({
-      authenticityScore: Math.max(
-        0,
-        Math.min(100, Math.round(analysis.authenticityScore)),
-      ),
-      summary: analysis.summary ?? "",
-      flaggedPassages: analysis.flaggedPassages ?? [],
-      paragraphScores,
-      embeddingModel: embeddingModelUsed,
-      usage: {
-        modelId: `${embeddingModelUsed} + ${fastModelId}`,
-        tier: "fast",
-        operation: "voice_drift_check",
-        inputTokens,
-        outputTokens,
-        estimatedCostUsd: Number(totalCost.toFixed(6)),
-      },
+    const estimatedCostUsd = Number(totalCost.toFixed(6));
+    recordServerBedrockSpend({
+      rateKey: guard.rateKey,
+      ownerId: guard.user?.id,
+      routeKind: "light",
+      modelId: `${embeddingModelUsed} + ${fastModelId}`,
+      inputTokens,
+      outputTokens,
+      estimatedCostUsd,
     });
+
+    return NextResponse.json(
+      {
+        authenticityScore: Math.max(
+          0,
+          Math.min(100, Math.round(analysis.authenticityScore)),
+        ),
+        summary: analysis.summary ?? "",
+        flaggedPassages: analysis.flaggedPassages ?? [],
+        paragraphScores,
+        embeddingModel: embeddingModelUsed,
+        usage: {
+          modelId: `${embeddingModelUsed} + ${fastModelId}`,
+          tier: "fast",
+          operation: "voice_drift_check",
+          inputTokens,
+          outputTokens,
+          estimatedCostUsd,
+        },
+      },
+      { headers: guardHeaders(guard) },
+    );
   } catch (err) {
     console.error("[/api/voice-drift] error:", err);
     return NextResponse.json(

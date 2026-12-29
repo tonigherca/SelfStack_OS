@@ -8,10 +8,10 @@ import {
   getModelId,
 } from "@/core/ai/bedrock";
 import {
-  checkRateLimit,
-  getClientRateKey,
-  getRequestUser,
-} from "@/lib/server-auth";
+  enforceBedrockGuard,
+  guardHeaders,
+  recordServerBedrockSpend,
+} from "@/lib/server-guard";
 
 const ReflectSchema = z.object({
   action: z.enum([
@@ -33,14 +33,8 @@ No fluff, no exclamation marks, no startup cliches, no flattery. Reflect back wh
 
 export async function POST(request: NextRequest) {
   try {
-    const user = await getRequestUser(request);
-    const rate = checkRateLimit(getClientRateKey(request, user));
-    if (!rate.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit reached. Please try again shortly." },
-        { status: 429 },
-      );
-    }
+    const guard = await enforceBedrockGuard(request, "light");
+    if (!guard.allowed && guard.response) return guard.response;
 
     const body = await request.json();
     const parsed = ReflectSchema.safeParse(body);
@@ -172,21 +166,35 @@ Return JSON ONLY:
     const inputTokens = usage?.inputTokens ?? 0;
     const outputTokens = usage?.outputTokens ?? 0;
 
-    return NextResponse.json({
-      data,
-      usage: {
-        modelId,
-        tier,
-        operation: `wizard_${action}`,
-        inputTokens,
-        outputTokens,
-        estimatedCostUsd: estimateBedrockCostUsd(
+    const estimatedCostUsd = estimateBedrockCostUsd(
+      modelId,
+      inputTokens,
+      outputTokens,
+    );
+    recordServerBedrockSpend({
+      rateKey: guard.rateKey,
+      ownerId: guard.user?.id,
+      routeKind: isHeavy ? "heavy" : "light",
+      modelId,
+      inputTokens,
+      outputTokens,
+      estimatedCostUsd,
+    });
+
+    return NextResponse.json(
+      {
+        data,
+        usage: {
           modelId,
+          tier,
+          operation: `wizard_${action}`,
           inputTokens,
           outputTokens,
-        ),
+          estimatedCostUsd,
+        },
       },
-    });
+      { headers: guardHeaders(guard) },
+    );
   } catch (err) {
     console.error("[/api/wizard/reflect] error:", err);
     return NextResponse.json(
