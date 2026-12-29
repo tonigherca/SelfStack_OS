@@ -1,0 +1,170 @@
+/**
+ * SelfStack Core Domain Types
+ * Framework- and cloud-agnostic contracts shared across Extraction,
+ * the 5-Module Shaping Wizard, and the 3-Panel Conductor Studio.
+ */
+
+export type SignalQuality = "strong" | "moderate" | "weak";
+export type RichnessLevel = "empty" | "faint" | "emerging" | "anchored";
+
+export interface ObservedIdentity {
+  source_coverage: {
+    available: string[];
+    missing: string[];
+    async_pending: string[];
+  };
+  observed_identity: {
+    behavioral_positioning: {
+      text: string;
+      confidence: number;
+      evidence: string[];
+    };
+    audience: {
+      primary: string;
+      secondary: string;
+      confidence: number;
+      evidence: string[];
+    };
+    value_signals: {
+      functional: string[];
+      emotional: string[];
+      confidence: number;
+      evidence: string[];
+    };
+    expertise_map: {
+      core: string[];
+      adjacent: string[];
+      weak: string[];
+      confidence: number;
+    };
+    differentiation_signals: Array<{
+      dimension: string;
+      stance: string;
+      contrast_relative_to: string;
+      evidence: string[];
+      confidence: number;
+    }>;
+    point_of_view: Array<{
+      statement: string;
+      strength: "explicit" | "implicit";
+      confidence: number;
+      evidence: string[];
+    }>;
+    narrative_pattern: {
+      past: string;
+      present: string;
+      directional_signals: string | null;
+      confidence: number;
+    };
+    voice_profile: {
+      tone: string;
+      language_patterns: string[];
+      traits: string[];
+      confidence: number;
+    };
+    pattern_tensions: Array<{
+      tension: string;
+      evidence: string[];
+      confidence: number;
+    }>;
+    signal_quality_summary: {
+      strong: string[];
+      moderate: string[];
+      weak: string[];
+    };
+  };
+}
+
+export interface AudienceSketch {
+  domain: string;
+  role: string;
+  painPoint: string;
+}
+
+export interface ProofMoment {
+  situation: string;
+  action: string;
+  outcome: string;
+}
+
+export interface BrandSkeleton {
+  /** Module 1 — Orientation + Target */
+  direction: {
+    objectives: string[];
+    twelveMonthSuccess: string;
+    audiences: AudienceSketch[];
+    richness: RichnessLevel;
+  };
+  /** Module 2 — Spine */
+  identity: {
+    characterTrigger: "presence" | "function" | "crisis";
+    characterSentence: string;
+    rejectedIdentity: string;
+    values: Array<{ label: string; personalDefinition: string }>;
+    contrarianBelief: string;
+    richness: RichnessLevel;
+  };
+  /** Module 3 — Context */
+  reference: {
+    admiredVoices: Array<{
+      name: string;
+      distance: "outside" | "adjacent" | "inside";
+      methodology: string;
+      communication: string;
+      translationBridge: string;
+    }>;
+    culturalSignals: {
+      earlyObsession: string;
+      originWorld: string;
+      surprisingInputs: string;
+      provocation?: string;
+    };
+    richness: RichnessLevel;
+  };
+  /** Module 4 — Evidence */
+  proof: {
+    strengths: string[];
+    moments: ProofMoment[];
+    capabilitySignature: string;
+    richness: RichnessLevel;
+  };
+  /** Module 5 — Voice Draft */
+  voiceDraft: {
+    capabilitySignature: string;
+    positioningDraft: string;
+    povStatement: string;
+    bioBackbone: {
+      coreSkill: string;
+      differentiator: string;
+      impact: string;
+    };
+    richness: RichnessLevel;
+  };
+}
+
+export interface Recognition {
+  id: string;
+  area: "trajectory" | "identity" | "capability";
+  statement: string;
+  status: "provisional" | "discarded";
+  createdAt: string;
+}
+
+export interface VoiceDriftResult {
+  authenticityScore: number; // 0-100
+  flaggedPassages: Array<{
+    excerpt: string;
+    reason: string;
+    suggestion: string;
+  }>;
+}
+
+export interface StudioDraft {
+  id: string;
+  title: string;
+  kind: "signature_pov" | "post" | "linkedin_about";
+  content: string;
+  status: "in_progress" | "stalled" | "published";
+  voiceDrift?: VoiceDriftResult;
+  updatedAt: string;
+}
