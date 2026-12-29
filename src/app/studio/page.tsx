@@ -2156,11 +2156,16 @@ function StudioInner() {
               </form>
             )}
 
-            {/* 1-Click Browser Bookmarklet */}
+            {/* 1-Click Browser Bookmarklet (set via DOM ref so React 19 allows javascript: href) */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted">
               <span>1-click capture from X, blogs, or GitHub:</span>
               <a
-                href={`javascript:(function(){var u=encodeURIComponent(location.href);var t=encodeURIComponent((window.getSelection&&window.getSelection().toString())||document.title);window.open('${typeof window !== "undefined" ? window.location.origin : ""}/studio?seedUrl='+u+'&seedText='+t,'_blank');})();`}
+                href="#selfstack-bookmarklet"
+                ref={(el) => {
+                  if (!el || typeof window === "undefined") return;
+                  const code = `javascript:(function(){var u=encodeURIComponent(location.href);var t=encodeURIComponent((window.getSelection&&window.getSelection().toString())||document.title);window.open('${window.location.origin}/studio?seedUrl='+u+'&seedText='+t,'_blank');})();`;
+                  el.setAttribute("href", code);
+                }}
                 onClick={(e) => e.preventDefault()}
                 draggable
                 title="Drag this button to your browser bookmarks bar"
