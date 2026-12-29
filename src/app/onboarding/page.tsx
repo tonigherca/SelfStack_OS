@@ -605,9 +605,9 @@ export default function OnboardingPage() {
                 Hand me one trace of your work.
               </h1>
               <p className="text-xs leading-relaxed text-muted sm:text-sm">
-                A GitHub handle, your personal site, an article you wrote, or a
-                paragraph you&apos;ve posted. Just one thing — and I&apos;ll tell
-                you what I see underneath it.
+                A GitHub, Bluesky, Reddit, or Hacker News profile, your personal
+                site, or a couple of posts you&apos;ve written on X / LinkedIn.
+                Just one trace — and I&apos;ll tell you what I see underneath it.
               </p>
             </div>
 
@@ -634,7 +634,7 @@ export default function OnboardingPage() {
                     void handleReadSingleTrace();
                   }
                 }}
-                placeholder="e.g. dhh · https://yoursite.dev · or paste a paragraph you wrote"
+                placeholder="e.g. dhh · @jay.bsky.social · u/username · hn:pg · https://yoursite.dev · or paste X/LinkedIn posts"
                 className="w-full resize-none border-b border-border-strong bg-transparent py-3 text-sm leading-relaxed text-foreground placeholder:text-muted/45 focus:border-accent focus:outline-none"
               />
 
@@ -1699,7 +1699,7 @@ export default function OnboardingPage() {
               </div>
             </div>
 
-            <div className="pt-4">
+            <div className="flex flex-wrap items-center gap-4 pt-4">
               <button
                 type="button"
                 disabled={busyAction === "enter_studio"}
@@ -1718,6 +1718,12 @@ export default function OnboardingPage() {
                   </>
                 )}
               </button>
+              <Link
+                href="/auth"
+                className="border border-border-strong px-4 py-3.5 text-xs uppercase tracking-[0.14em] text-muted transition-colors hover:border-accent hover:text-foreground"
+              >
+                Save to Cloud Account →
+              </Link>
             </div>
           </section>
         )}

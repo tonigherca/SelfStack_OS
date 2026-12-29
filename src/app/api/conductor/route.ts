@@ -28,6 +28,7 @@ const ConductorSchema = z.object({
   surfacePayload: z.record(z.string(), z.unknown()).default({}),
   selectedPassage: z.string().max(1500).optional(),
   foundationContext: z.record(z.string(), z.unknown()).default({}),
+  intent: z.enum(["normal", "unblock"]).default("normal"),
   engine: z.enum(["nova", "claude"]).optional(),
 });
 
@@ -52,6 +53,7 @@ export async function POST(request: NextRequest) {
       surfacePayload,
       selectedPassage,
       foundationContext,
+      intent,
       engine,
     } = parsed.data;
 
@@ -60,11 +62,23 @@ export async function POST(request: NextRequest) {
       draft: "articulation",
       foundation: "reflection",
     } as const;
-    const mode = modeMap[activeSurface];
+    const mode = intent === "unblock" ? "unblocking" : modeMap[activeSurface];
 
     const tier = engine === "nova" ? "reasoning" : "editorial";
     const modelId = getModelId(tier);
     const model = getLanguageModel(tier, engine);
+
+    const unblockAddendum =
+      intent === "unblock"
+        ? `
+SPECIAL CBT/EBT UNBLOCKING PROTOCOL (Irina's Layer):
+The founder is hesitating to publish this draft. Do NOT give a cheesy pep talk or generic encouragement.
+Instead:
+1. Diagnose calmly whether the hesitation is a CRAFT GAP (e.g., an unsupported claim or vague opening that genuinely needs one concrete proof point) OR a VISIBILITY BRAKE (e.g., fear of sounding self-promotional, "who am I to say this?", perfectionism, or worrying that peers will think it's obvious).
+2. Name the specific brake or gap plainly in 2-3 calm sentences.
+3. Give ONE tiny, concrete next move (either one specific sentence to tighten, or permission to publish as-is to test the fear against reality).
+4. Include a crisp "recognition" under area "identity" capturing this visibility pattern for their Foundation.`
+        : "";
 
     const system = `You are the SelfStack Conductor — not a generic copilot sidebar, not a cheerleader. You are a sharp, editorial narrative partner for a solo technical founder.
 
@@ -72,6 +86,7 @@ CURRENT MODE: ${mode.toUpperCase()} (active surface: ${activeSurface})
 - In DISCOVERY mode (Signal surface): help the founder notice what's actually sharp in the raw signal and decide what angle deserves a post.
 - In ARTICULATION mode (Draft surface): work directly on the draft or selected passage. Strip LinkedIn clichés, sharpen verbs, keep it anchored to their real evidence and contrarian POV.
 - In REFLECTION mode (Foundation surface): gently surface psychological brakes (visibility anxiety, underselling, hiding behind jargon) and deepen the read-only Foundation through dialogue.
+${unblockAddendum}
 
 FOUNDER FOUNDATION CONTEXT:
 ${JSON.stringify(foundationContext).slice(0, 3500)}

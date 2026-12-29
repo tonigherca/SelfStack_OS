@@ -8,6 +8,11 @@ import {
   getModelId,
 } from "@/core/ai/bedrock";
 import { collectPublicSignals } from "@/core/extraction/github";
+import {
+  fetchBlueskySignal,
+  fetchHackerNewsSignal,
+  fetchRedditSignal,
+} from "@/core/extraction/social";
 import { DRAFT_IDENTITY_EXTRACTION_SYSTEM_PROMPT } from "@/core/extraction/prompt";
 import type { ObservedIdentity } from "@/core/domain/types";
 import {
@@ -31,10 +36,37 @@ function parseSmartInput(raw?: string): {
   githubUsername?: string;
   websiteUrl?: string;
   pastedWriting?: string;
-  detectedType?: "github" | "url" | "writing";
+  blueskyHandle?: string;
+  redditUsername?: string;
+  hnUsername?: string;
+  detectedType?: "github" | "bluesky" | "reddit" | "hn" | "url" | "writing";
 } {
   const s = raw?.trim();
   if (!s) return {};
+
+  // Bluesky URL or .bsky.social handle
+  if (
+    /^https?:\/\/bsky\.app\/profile\//i.test(s) ||
+    /^@?[a-z0-9.-]+\.bsky\.social$/i.test(s)
+  ) {
+    return { blueskyHandle: s, detectedType: "bluesky" };
+  }
+
+  // Reddit URL or u/username
+  if (
+    /^https?:\/\/(?:www\.|old\.)?reddit\.com\/u(?:ser)?\//i.test(s) ||
+    /^u\/[a-zA-Z0-9_-]+$/i.test(s)
+  ) {
+    return { redditUsername: s, detectedType: "reddit" };
+  }
+
+  // Hacker News URL or hn:username
+  if (
+    /^https?:\/\/news\.ycombinator\.com\/user\?id=/i.test(s) ||
+    /^hn:[a-zA-Z0-9_-]+$/i.test(s)
+  ) {
+    return { hnUsername: s, detectedType: "hn" };
+  }
 
   // Explicit GitHub URL
   const ghUrl = s.match(
@@ -52,12 +84,12 @@ function parseSmartInput(raw?: string): {
     return { websiteUrl: s, detectedType: "url" };
   }
 
-  // Single token handle (e.g. "dhh" or "@dhh")
+  // Single token handle (e.g. "dhh" or "@dhh") -> GitHub
   if (/^@?[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/.test(s)) {
     return { githubUsername: s.replace(/^@/, ""), detectedType: "github" };
   }
 
-  // Otherwise treat as pasted writing / bio / post
+  // Otherwise treat as pasted writing / X or LinkedIn bio / posts
   return { pastedWriting: s, detectedType: "writing" };
 }
 
@@ -84,28 +116,47 @@ export async function POST(request: NextRequest) {
     if (
       !githubUsername?.trim() &&
       !websiteUrl?.trim() &&
+      !smart.blueskyHandle &&
+      !smart.redditUsername &&
+      !smart.hnUsername &&
       (!pastedWriting?.trim() || pastedWriting.trim().length < 25)
     ) {
       return NextResponse.json(
         {
           error:
-            "Drop a GitHub handle, a link to your site or an article, or paste a short piece of your writing.",
+            "Drop a GitHub, Bluesky (@handle.bsky.social), Reddit (u/name), Hacker News (hn:name), site URL, or paste a short piece of your writing.",
         },
         { status: 400 },
       );
     }
 
-    const bundle = await collectPublicSignals({
-      githubUsername,
-      websiteUrl,
-      pastedWriting,
-    });
+    const [bundle, socialRes] = await Promise.all([
+      collectPublicSignals({
+        githubUsername,
+        websiteUrl,
+        pastedWriting,
+      }),
+      smart.blueskyHandle
+        ? fetchBlueskySignal(smart.blueskyHandle)
+        : smart.redditUsername
+          ? fetchRedditSignal(smart.redditUsername)
+          : smart.hnUsername
+            ? fetchHackerNewsSignal(smart.hnUsername)
+            : Promise.resolve(null),
+    ]);
+
+    if (socialRes) {
+      bundle.sourcesAvailable.unshift(socialRes.sourceLabel);
+      bundle.rawTextSummary = [socialRes.rawText, bundle.rawTextSummary]
+        .filter(Boolean)
+        .join("\n\n---\n\n");
+    }
 
     if (!bundle.rawTextSummary) {
       return NextResponse.json(
         {
           error:
-            "We couldn't read that source directly (some sites block automated readers). Try your GitHub handle or paste a paragraph you wrote.",
+            "We couldn't read that profile directly (some sites like X or LinkedIn block automated readers). Try Bluesky, GitHub, Reddit, Hacker News, or paste your bio + 2 recent posts.",
           sourcesMissing: bundle.sourcesMissing,
         },
         { status: 422 },

@@ -112,13 +112,27 @@ function StudioInner() {
 
   // Seedfeed Drop & New Work Bucket state
   const [seedDropOpen, setSeedDropOpen] = useState(false);
+  const [seedTab, setSeedTab] = useState<"single" | "batch">("single");
   const [seedText, setSeedText] = useState("");
   const [seedUrl, setSeedUrl] = useState("");
+  const [batchText, setBatchText] = useState("");
   const [seedMode, setSeedMode] = useState<"auto" | "story" | "work">("auto");
   const [seedBusy, setSeedBusy] = useState(false);
   const [newBucketOpen, setNewBucketOpen] = useState(false);
   const [newBucketName, setNewBucketName] = useState("");
   const [newBucketIntent, setNewBucketIntent] = useState("");
+
+  // Bookmarklet query param capture (?seedUrl=...&seedText=...)
+  useEffect(() => {
+    const qUrl = searchParams.get("seedUrl");
+    const qText = searchParams.get("seedText");
+    if (qUrl || qText) {
+      if (qUrl) setSeedUrl(qUrl);
+      if (qText) setSeedText(qText);
+      setSeedTab("single");
+      setSeedDropOpen(true);
+    }
+  }, [searchParams]);
   const [driftMeta, setDriftMeta] = useState<{
     embeddingModel?: string;
     summary?: string;
@@ -694,7 +708,125 @@ function StudioInner() {
     }
   }
 
-  async function handleSendConductor(customPrompt?: string) {
+  async function handleSubmitBatchSeeds(e: React.FormEvent) {
+    e.preventDefault();
+    if (!batchText.trim() || seedBusy) return;
+    setError(null);
+    setSeedBusy(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/seeds/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({
+          rawBatch: batchText.trim(),
+          buckets: (workspace.workBuckets ?? []).map((b) => ({
+            slug: b.slug,
+            name: b.name,
+            intent: b.intent,
+          })),
+          foundationContext: {
+            povStatement: workspace.skeleton.voiceDraft.povStatement,
+            contrarianBelief: workspace.skeleton.identity.contrarianBelief,
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Batch triage failed.");
+        return;
+      }
+      recordUsage(json.usage);
+
+      const newSignals: SignalCluster[] = [];
+      const newWorkSeeds: WorkSeed[] = [];
+      const newBuckets: WorkBucket[] = [];
+      const existingSlugs = new Set(
+        (workspace.workBuckets ?? []).map((b) => b.slug),
+      );
+
+      for (const item of json.items ?? []) {
+        if (item.destination === "story") {
+          newSignals.push({
+            id: `sig-b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title: item.title,
+            pillar: item.pillar || "StoryStack Signal",
+            relevance: "high",
+            summary: `${item.takeaway} ${item.whyItMatters}`.trim(),
+            rawItems: [
+              {
+                source: item.sourceUrl || "Batch Seedfeed",
+                excerpt: item.rawText || item.takeaway,
+              },
+            ],
+          });
+        } else {
+          const slug =
+            item.bucketSlug ||
+            workspace.workBuckets?.[0]?.slug ||
+            "skills-and-offerings";
+          if (!existingSlugs.has(slug)) {
+            existingSlugs.add(slug);
+            const nb: WorkBucket = {
+              id: `wb-${Date.now()}-${slug}`,
+              slug,
+              name: slug
+                .split("-")
+                .map((w: string) => w.charAt(0).toUpperCase() + w.slice(1))
+                .join(" "),
+              intent: item.whyItMatters || "",
+              createdAt: new Date().toISOString(),
+            };
+            newBuckets.push(nb);
+            void upsertWorkBucketInCloud(nb, workspace.mode);
+          }
+          const ws: WorkSeed = {
+            id: `ws-b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            bucketSlug: slug,
+            title: item.title,
+            sourceUrl: item.sourceUrl || undefined,
+            rawText: item.rawText || item.takeaway,
+            takeaway: item.takeaway,
+            whyItMatters: item.whyItMatters || "",
+            status: "unread",
+            createdAt: new Date().toISOString(),
+          };
+          newWorkSeeds.push(ws);
+          if (workspace.mode === "live") {
+            void insertWorkSeedInCloud(ws, workspace.mode);
+          }
+        }
+      }
+
+      setWorkspace((prev) => ({
+        ...prev,
+        signals: [...newSignals, ...prev.signals],
+        workBuckets: [...(prev.workBuckets ?? []), ...newBuckets],
+        workSeeds: [...newWorkSeeds, ...(prev.workSeeds ?? [])],
+      }));
+
+      if (newWorkSeeds[0]) {
+        setActiveSurface({
+          type: "workstack",
+          slug: newWorkSeeds[0].bucketSlug,
+        });
+      } else if (newSignals[0]) {
+        setActiveSurface({ type: "signal", id: newSignals[0].id });
+      }
+
+      setBatchText("");
+      setSeedDropOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Batch triage failed.");
+    } finally {
+      setSeedBusy(false);
+    }
+  }
+
+  async function handleSendConductor(
+    customPrompt?: string,
+    intent: "normal" | "unblock" = "normal",
+  ) {
     const text = (customPrompt ?? chatInput).trim();
     if (!text || conductorBusy) return;
     setError(null);
@@ -756,6 +888,7 @@ function StudioInner() {
             voiceTone:
               workspace.observedIdentity?.observed_identity.voice_profile.tone,
           },
+          intent,
           engine: workspace.preferredEngine,
         }),
       });
@@ -1396,6 +1529,22 @@ function StudioInner() {
                       ? "Published"
                       : "Publish"}
                   </button>
+                  {activeDraft.status !== "published" && (
+                    <button
+                      type="button"
+                      disabled={conductorBusy}
+                      onClick={() =>
+                        void handleSendConductor(
+                          "I haven't published this draft yet. Help me see honestly whether there's a real craft gap here or a visibility brake holding me back.",
+                          "unblock",
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 border border-border px-3 py-2 text-[11px] text-muted hover:border-accent hover:text-accent disabled:opacity-50"
+                      title="Irina's CBT/EBT-informed check separating craft gaps from visibility brakes"
+                    >
+                      Why haven&apos;t I posted this?
+                    </button>
+                  )}
                 </div>
 
                 {historyOpen && (
@@ -1855,21 +2004,39 @@ function StudioInner() {
           </form>
         </aside>
       </div>
-      {/* Seedfeed Drop Modal (StoryStack vs WorkStack Triage) */}
+      {/* Seedfeed Drop Modal (StoryStack vs WorkStack Triage + Batch + Bookmarklet) */}
       {seedDropOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-xs">
-          <form
-            onSubmit={handleSubmitSeed}
-            className="w-full max-w-lg border border-border-strong bg-surface p-6 space-y-4 shadow-2xl"
-          >
+          <div className="w-full max-w-lg border border-border-strong bg-surface p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div>
                 <p className="text-[10px] uppercase tracking-[0.22em] text-accent">
                   Seedfeed Triage
                 </p>
-                <p className="mt-0.5 text-xs text-muted">
-                  Drop an X bookmark, article link, or raw note.
-                </p>
+                <div className="mt-1.5 flex gap-4 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSeedTab("single")}
+                    className={
+                      seedTab === "single"
+                        ? "text-foreground underline underline-offset-4"
+                        : "text-muted hover:text-foreground"
+                    }
+                  >
+                    Single Seed
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSeedTab("batch")}
+                    className={
+                      seedTab === "batch"
+                        ? "text-foreground underline underline-offset-4"
+                        : "text-muted hover:text-foreground"
+                    }
+                  >
+                    Batch Paste (5–15 bookmarks)
+                  </button>
+                </div>
               </div>
               <button
                 type="button"
@@ -1880,76 +2047,129 @@ function StudioInner() {
               </button>
             </div>
 
-            <div>
-              <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
-                Bookmark / Note / Thought
-              </label>
-              <textarea
-                rows={4}
-                required
-                value={seedText}
-                onChange={(e) => setSeedText(e.target.value)}
-                placeholder="Paste a bookmark summary, workflow tip, or raw founder observation..."
-                className="mt-1.5 w-full border border-border-strong bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted/50 focus:border-accent focus:outline-none"
-              />
-            </div>
+            {seedTab === "single" ? (
+              <form onSubmit={handleSubmitSeed} className="space-y-4">
+                <div>
+                  <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
+                    Bookmark / Note / Thought
+                  </label>
+                  <textarea
+                    rows={4}
+                    required
+                    value={seedText}
+                    onChange={(e) => setSeedText(e.target.value)}
+                    placeholder="Paste a bookmark summary, workflow tip, or raw founder observation..."
+                    className="mt-1.5 w-full border border-border-strong bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted/50 focus:border-accent focus:outline-none"
+                  />
+                </div>
 
-            <div>
-              <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
-                Source URL (optional)
-              </label>
-              <input
-                type="text"
-                value={seedUrl}
-                onChange={(e) => setSeedUrl(e.target.value)}
-                placeholder="https://x.com/..."
-                className="mt-1.5 w-full border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted/45 focus:border-accent focus:outline-none"
-              />
-            </div>
+                <div>
+                  <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
+                    Source URL (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={seedUrl}
+                    onChange={(e) => setSeedUrl(e.target.value)}
+                    placeholder="https://x.com/..."
+                    className="mt-1.5 w-full border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted/45 focus:border-accent focus:outline-none"
+                  />
+                </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <div className="flex border border-border text-[10px]">
-                {(
-                  [
-                    ["auto", "Auto-split"],
-                    ["story", "StoryStack"],
-                    ["work", "WorkStack"],
-                  ] as const
-                ).map(([m, label]) => (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                  <div className="flex border border-border text-[10px]">
+                    {(
+                      [
+                        ["auto", "Auto-split"],
+                        ["story", "StoryStack"],
+                        ["work", "WorkStack"],
+                      ] as const
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setSeedMode(m)}
+                        className={`px-2.5 py-1.5 uppercase tracking-[0.12em] ${
+                          seedMode === m
+                            ? "bg-accent text-background"
+                            : "text-muted hover:text-foreground"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
                   <button
-                    key={m}
-                    type="button"
-                    onClick={() => setSeedMode(m)}
-                    className={`px-2.5 py-1.5 uppercase tracking-[0.12em] ${
-                      seedMode === m
-                        ? "bg-accent text-background"
-                        : "text-muted hover:text-foreground"
-                    }`}
+                    type="submit"
+                    disabled={seedBusy || !seedText.trim()}
+                    className="inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 text-xs uppercase tracking-[0.16em] text-background hover:bg-transparent hover:text-foreground disabled:opacity-50"
                   >
-                    {label}
+                    {seedBusy ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Routing…
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Route Seed
+                      </>
+                    )}
                   </button>
-                ))}
-              </div>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleSubmitBatchSeeds} className="space-y-4">
+                <div>
+                  <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
+                    Paste 5–15 bookmarks or notes (separated by a blank line)
+                  </label>
+                  <textarea
+                    rows={7}
+                    required
+                    value={batchText}
+                    onChange={(e) => setBatchText(e.target.value)}
+                    placeholder={`Bookmark 1: Veo 3 + Remotion workflow for crisp client launch videos...\n\nBookmark 2: Why most B2B SaaS onboarding fails in the first 30 seconds...`}
+                    className="mt-1.5 w-full border border-border-strong bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted/50 focus:border-accent focus:outline-none"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={seedBusy || !batchText.trim()}
+                    className="inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 text-xs uppercase tracking-[0.16em] text-background hover:bg-transparent hover:text-foreground disabled:opacity-50"
+                  >
+                    {seedBusy ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Splitting batch…
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Auto-Split Batch (Nova 2 Lite)
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
 
-              <button
-                type="submit"
-                disabled={seedBusy || !seedText.trim()}
-                className="inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 text-xs uppercase tracking-[0.16em] text-background hover:bg-transparent hover:text-foreground disabled:opacity-50"
+            {/* 1-Click Browser Bookmarklet */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted">
+              <span>1-click capture from X, blogs, or GitHub:</span>
+              <a
+                href={`javascript:(function(){var u=encodeURIComponent(location.href);var t=encodeURIComponent((window.getSelection&&window.getSelection().toString())||document.title);window.open('${typeof window !== "undefined" ? window.location.origin : ""}/studio?seedUrl='+u+'&seedText='+t,'_blank');})();`}
+                onClick={(e) => e.preventDefault()}
+                draggable
+                title="Drag this button to your browser bookmarks bar"
+                className="cursor-grab border border-border-strong bg-background px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] text-accent hover:border-accent"
               >
-                {seedBusy ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Routing…
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Route Seed
-                  </>
-                )}
-              </button>
+                + SelfStack Seed (drag to bookmarks)
+              </a>
             </div>
-          </form>
+          </div>
         </div>
       )}
 
