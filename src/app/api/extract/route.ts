@@ -17,11 +17,49 @@ import {
 } from "@/lib/server-auth";
 
 const ExtractRequestSchema = z.object({
+  singleInput: z.string().max(8000).optional(),
   githubUsername: z.string().max(100).optional(),
   websiteUrl: z.string().max(300).optional(),
   pastedWriting: z.string().max(8000).optional(),
   engine: z.enum(["nova", "claude"]).optional(),
 });
+
+/**
+ * Auto-classifies a single frictionless founder input into GitHub handle, URL, or pasted writing.
+ */
+function parseSmartInput(raw?: string): {
+  githubUsername?: string;
+  websiteUrl?: string;
+  pastedWriting?: string;
+  detectedType?: "github" | "url" | "writing";
+} {
+  const s = raw?.trim();
+  if (!s) return {};
+
+  // Explicit GitHub URL
+  const ghUrl = s.match(
+    /^https?:\/\/(?:www\.)?github\.com\/([a-zA-Z0-9-]+)(?:\/.*)?$/i,
+  );
+  if (ghUrl) {
+    return { githubUsername: ghUrl[1], detectedType: "github" };
+  }
+
+  // Generic URL (personal site, blog, article, Substack, etc.)
+  if (
+    /^https?:\/\/\S+$/i.test(s) ||
+    (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(s) && !s.includes(" "))
+  ) {
+    return { websiteUrl: s, detectedType: "url" };
+  }
+
+  // Single token handle (e.g. "dhh" or "@dhh")
+  if (/^@?[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/.test(s)) {
+    return { githubUsername: s.replace(/^@/, ""), detectedType: "github" };
+  }
+
+  // Otherwise treat as pasted writing / bio / post
+  return { pastedWriting: s, detectedType: "writing" };
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -43,16 +81,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { githubUsername, websiteUrl, pastedWriting, engine } = parsed.data;
+    const smart = parseSmartInput(parsed.data.singleInput);
+    const githubUsername = parsed.data.githubUsername || smart.githubUsername;
+    const websiteUrl = parsed.data.websiteUrl || smart.websiteUrl;
+    const pastedWriting = parsed.data.pastedWriting || smart.pastedWriting;
+    const engine = parsed.data.engine;
+
     if (
       !githubUsername?.trim() &&
       !websiteUrl?.trim() &&
-      (!pastedWriting?.trim() || pastedWriting.trim().length < 40)
+      (!pastedWriting?.trim() || pastedWriting.trim().length < 25)
     ) {
       return NextResponse.json(
         {
           error:
-            "Provide at least a GitHub username, a website URL, or 40+ characters of your writing.",
+            "Drop a GitHub handle, a link to your site or an article, or paste a short piece of your writing.",
         },
         { status: 400 },
       );
@@ -68,7 +111,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Could not extract readable signal from those sources. Double-check the GitHub handle or paste a writing excerpt.",
+            "We couldn't read that source directly (some sites block automated readers). Try your GitHub handle or paste a paragraph you wrote.",
           sourcesMissing: bundle.sourcesMissing,
         },
         { status: 422 },
@@ -89,16 +132,42 @@ export async function POST(request: NextRequest) {
       "Return ONLY the ObservedIdentity JSON object.",
     ].join("\n");
 
-    const { text, usage } = await generateText({
-      model,
-      system: DRAFT_IDENTITY_EXTRACTION_SYSTEM_PROMPT,
-      prompt,
-      temperature: 0.2,
-      maxOutputTokens: 2400,
-    });
+    // Run Observed Identity extraction + intimate anti-horoscope First Impression mirror in parallel
+    const [extractRes, mirrorRes] = await Promise.all([
+      generateText({
+        model,
+        system: DRAFT_IDENTITY_EXTRACTION_SYSTEM_PROMPT,
+        prompt,
+        temperature: 0.2,
+        maxOutputTokens: 2200,
+      }),
+      generateText({
+        model,
+        system: `You are an extraordinarily perceptive founder-narrative listener sitting across from a builder.
+They just handed you ONE trace of their work. Your job is to reflect back what you genuinely infer about their story — aiming for the quiet moment of "finally, somebody sees me."
 
-    const observedIdentity = extractJsonObject<ObservedIdentity>(text);
-    // Normalize 0..1 confidence floats into 0..100 integers if a model returns decimals
+CRITICAL ANTI-HOROSCOPE RULES:
+- Never sound like astrology, flattery, or generic praise ("you're a passionate innovator").
+- Anchor your reflection in 2-3 specific, concrete artifacts, phrases, or choices visible in the raw data.
+- Name the quiet tension or unspoken stance underneath their work — calmly, directly, in second person ("You...").
+- Keep it to 2-3 crisp sentences total. Quiet, honest, slightly startling.
+
+Return ONLY valid JSON:
+{
+  "reflection": "<2-3 calm, grounded, second-person sentences>",
+  "anchors": ["<specific concrete detail #1 observed>", "<specific concrete detail #2 observed>"]
+}`,
+        prompt: `RAW TRACE PROVIDED BY THE FOUNDER:\n${bundle.rawTextSummary.slice(0, 4500)}\n\nReturn ONLY the JSON object.`,
+        temperature: 0.35,
+        maxOutputTokens: 500,
+      }),
+    ]);
+
+    const observedIdentity = extractJsonObject<ObservedIdentity>(
+      extractRes.text,
+    );
+
+    // Normalize 0..1 confidence floats into 0..100 integers
     const norm = (c: number) =>
       c > 0 && c <= 1 ? Math.round(c * 100) : Math.round(c);
     const oi = observedIdentity.observed_identity;
@@ -126,16 +195,42 @@ export async function POST(request: NextRequest) {
         t.confidence = norm(t.confidence);
       });
     }
-    const inputTokens = usage?.inputTokens ?? 0;
-    const outputTokens = usage?.outputTokens ?? 0;
+
+    let firstImpression = {
+      reflection: oi?.behavioral_positioning?.text ?? "",
+      anchors: oi?.behavioral_positioning?.evidence?.slice(0, 2) ?? [],
+    };
+    try {
+      const parsedMirror = extractJsonObject<{
+        reflection: string;
+        anchors?: string[];
+      }>(mirrorRes.text);
+      if (parsedMirror?.reflection) {
+        firstImpression = {
+          reflection: parsedMirror.reflection,
+          anchors: parsedMirror.anchors ?? [],
+        };
+      }
+    } catch {
+      // Fallback to behavioral positioning
+    }
+
+    const inputTokens =
+      (extractRes.usage?.inputTokens ?? 0) +
+      (mirrorRes.usage?.inputTokens ?? 0);
+    const outputTokens =
+      (extractRes.usage?.outputTokens ?? 0) +
+      (mirrorRes.usage?.outputTokens ?? 0);
 
     return NextResponse.json({
       observedIdentity,
+      firstImpression,
+      detectedType: smart.detectedType ?? "github",
       githubStats: bundle.githubStats ?? null,
       usage: {
         modelId,
         tier,
-        operation: "signal_extraction",
+        operation: "signal_extraction_mirror",
         inputTokens,
         outputTokens,
         estimatedCostUsd: estimateBedrockCostUsd(
