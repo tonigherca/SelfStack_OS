@@ -4,6 +4,26 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getBackendClient, hasBackendConfig } from "@/lib/backend-client";
+import {
+  loadLocalWorkspace,
+  syncFullWorkspaceToCloud,
+} from "@/lib/workspace-store";
+
+function friendlyAuthError(code?: string, fallback?: string): string {
+  switch (code) {
+    case "INVALID_EMAIL_OR_PASSWORD":
+      return "That email and password combination didn't match. Double-check and try again.";
+    case "USER_ALREADY_EXISTS":
+    case "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL":
+      return "An account with this email already exists — try signing in instead.";
+    case "PASSWORD_TOO_SHORT":
+      return "Password must be at least 8 characters.";
+    case "INVALID_EMAIL":
+      return "Please enter a valid email address.";
+    default:
+      return fallback || "Authentication failed. Please try again.";
+  }
+}
 
 export default function AuthPage() {
   const router = useRouter();
@@ -59,7 +79,13 @@ export default function AuthPage() {
           name: name.trim() || email.split("@")[0],
         });
         if (res.error) {
-          setError(res.error.message || "Could not create account.");
+          setError(
+            friendlyAuthError(
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              (res.error as any).code,
+              res.error.message || "Could not create account.",
+            ),
+          );
           return;
         }
         // Sign in immediately after sign up
@@ -69,8 +95,11 @@ export default function AuthPage() {
         });
         if (signInRes.error) {
           setError(
-            signInRes.error.message ||
+            friendlyAuthError(
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              (signInRes.error as any).code,
               "Account created — please sign in with your password.",
+            ),
           );
           setMode("signin");
           return;
@@ -81,11 +110,22 @@ export default function AuthPage() {
           password,
         });
         if (res.error) {
-          setError(res.error.message || "Invalid email or password.");
+          setError(
+            friendlyAuthError(
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              (res.error as any).code,
+              "Invalid email or password.",
+            ),
+          );
           return;
         }
       }
-      router.push("/onboarding");
+      // Migrate any local onboarding progress up to Amplify Postgres automatically
+      const local = loadLocalWorkspace();
+      if (local && local.mode === "live") {
+        await syncFullWorkspaceToCloud(local);
+      }
+      router.push(local?.onboardingCompleted ? "/studio" : "/onboarding");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed.");
     } finally {

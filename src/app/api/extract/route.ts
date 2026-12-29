@@ -147,18 +147,18 @@ export async function POST(request: NextRequest) {
 They just handed you ONE trace of their work. Your job is to reflect back what you genuinely infer about their story — aiming for the quiet moment of "finally, somebody sees me."
 
 CRITICAL ANTI-HOROSCOPE RULES:
-- Never sound like astrology, flattery, or generic praise ("you're a passionate innovator").
-- Anchor your reflection in 2-3 specific, concrete artifacts, phrases, or choices visible in the raw data.
-- Name the quiet tension or unspoken stance underneath their work — calmly, directly, in second person ("You...").
-- Keep it to 2-3 crisp sentences total. Quiet, honest, slightly startling.
+- Never sound like astrology, poetic fluff, or generic praise ("meticulously craft visual experiences", "aesthetics of data", "passionate innovator").
+- Anchor your reflection in their ACTUAL flagship work: cite specific repository names, languages, companies, or concrete topics visible across their full profile — never latch onto a single decorative tagline.
+- Name the quiet tension or unspoken stance underneath what they build — calmly, directly, in second person ("You...").
+- Keep it to 2-3 crisp, plain-spoken sentences. Grounded, honest, slightly startling.
 
 Return ONLY valid JSON:
 {
-  "reflection": "<2-3 calm, grounded, second-person sentences>",
-  "anchors": ["<specific concrete detail #1 observed>", "<specific concrete detail #2 observed>"]
+  "reflection": "<2-3 calm, grounded, second-person sentences citing real work>",
+  "anchors": ["<specific repo/site/work detail #1>", "<specific repo/site/work detail #2>"]
 }`,
         prompt: `RAW TRACE PROVIDED BY THE FOUNDER:\n${bundle.rawTextSummary.slice(0, 4500)}\n\nReturn ONLY the JSON object.`,
-        temperature: 0.35,
+        temperature: 0.3,
         maxOutputTokens: 500,
       }),
     ]);

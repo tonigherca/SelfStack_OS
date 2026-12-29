@@ -194,8 +194,17 @@ export function saveLocalWorkspace(state: WorkspaceState): void {
   }
 }
 
+export function clearLocalWorkspace(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
 /**
- * Syncs the current workspace to Amplify Gen 3 Postgres when the user is signed in.
+ * Syncs the current workspace profile to Amplify Gen 3 Postgres when signed in.
  */
 export async function syncWorkspaceToCloud(
   state: WorkspaceState,
@@ -225,6 +234,113 @@ export async function syncWorkspaceToCloud(
   } catch {
     return false;
   }
+}
+
+export async function upsertDraftInCloud(
+  draft: StudioDraft,
+  mode: "live" | "demo",
+): Promise<number | null> {
+  if (!hasBackendConfig() || mode === "demo") return null;
+  try {
+    const client = getBackendClient();
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData?.session?.user?.id) return null;
+
+    if (draft.cloudId) {
+      await client
+        .from("studio_drafts")
+        .update({
+          title: draft.title,
+          kind: draft.kind,
+          content: draft.content,
+          status: draft.status,
+          voice_drift: draft.voiceDrift ?? null,
+          version_history: draft.versionHistory ?? [],
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", draft.cloudId);
+      return draft.cloudId;
+    }
+
+    const { data } = await client
+      .from("studio_drafts")
+      .insert({
+        title: draft.title,
+        kind: draft.kind,
+        content: draft.content,
+        status: draft.status,
+        voice_drift: draft.voiceDrift ?? null,
+        version_history: draft.versionHistory ?? [],
+      })
+      .select("id")
+      .single();
+
+    return data?.id ? Number(data.id) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function insertRecognitionInCloud(
+  rec: Recognition,
+  mode: "live" | "demo",
+): Promise<number | null> {
+  if (!hasBackendConfig() || mode === "demo") return null;
+  try {
+    const client = getBackendClient();
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData?.session?.user?.id) return null;
+
+    const { data } = await client
+      .from("recognitions")
+      .insert({
+        area: rec.area,
+        statement: rec.statement,
+        status: rec.status,
+      })
+      .select("id")
+      .single();
+
+    return data?.id ? Number(data.id) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function discardRecognitionInCloud(
+  cloudId: number | undefined,
+  mode: "live" | "demo",
+): Promise<void> {
+  if (!hasBackendConfig() || mode === "demo" || !cloudId) return;
+  try {
+    const client = getBackendClient();
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData?.session?.user?.id) return;
+    await client
+      .from("recognitions")
+      .update({ status: "discarded" })
+      .eq("id", cloudId);
+  } catch {
+    // Non-blocking
+  }
+}
+
+/**
+ * Full migration of a local workspace up to Amplify Gen 3 Postgres right after sign-in/sign-up.
+ */
+export async function syncFullWorkspaceToCloud(
+  state: WorkspaceState,
+): Promise<boolean> {
+  if (!hasBackendConfig() || state.mode === "demo") return false;
+  const ok = await syncWorkspaceToCloud(state);
+  if (!ok) return false;
+  await Promise.all([
+    ...state.drafts.map((d) => upsertDraftInCloud(d, "live")),
+    ...state.recognitions
+      .filter((r) => !r.cloudId)
+      .map((r) => insertRecognitionInCloud(r, "live")),
+  ]);
+  return true;
 }
 
 export async function logUsageToCloud(entry: UsageEntry): Promise<void> {
@@ -289,7 +405,8 @@ export async function loadWorkspaceFromCloud(): Promise<Partial<WorkspaceState> 
       recognitions: (recsRes.data ?? []).map(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (r: any) => ({
-          id: String(r.id),
+          id: `cloud-rec-${r.id}`,
+          cloudId: Number(r.id),
           area: r.area,
           statement: r.statement,
           status: r.status,
@@ -299,12 +416,16 @@ export async function loadWorkspaceFromCloud(): Promise<Partial<WorkspaceState> 
       drafts: (draftsRes.data ?? []).map(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (d: any) => ({
-          id: String(d.id),
+          id: `cloud-draft-${d.id}`,
+          cloudId: Number(d.id),
           title: d.title,
           kind: d.kind,
           content: d.content,
           status: d.status,
           voiceDrift: d.voice_drift ?? undefined,
+          versionHistory: Array.isArray(d.version_history)
+            ? d.version_history
+            : [],
           updatedAt: d.updated_at,
         }),
       ),

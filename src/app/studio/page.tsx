@@ -18,7 +18,14 @@ import {
   Radio,
   Compass,
   BookOpen,
+  Copy,
+  Check,
+  History,
+  Download,
+  Settings,
+  X,
 } from "lucide-react";
+import { exportFoundationMarkdown } from "@/core/export/markdown";
 import type {
   Recognition,
   RichnessLevel,
@@ -30,11 +37,14 @@ import { getAuthHeaders, getBackendClient, hasBackendConfig } from "@/lib/backen
 import {
   createDemoWorkspace,
   createEmptyWorkspace,
+  discardRecognitionInCloud,
+  insertRecognitionInCloud,
   loadLocalWorkspace,
   loadWorkspaceFromCloud,
   logUsageToCloud,
   saveLocalWorkspace,
   syncWorkspaceToCloud,
+  upsertDraftInCloud,
   type UsageEntry,
   type WorkspaceState,
 } from "@/lib/workspace-store";
@@ -83,10 +93,13 @@ function StudioInner() {
     type: "foundation",
   });
 
-  // Draft editing & selection
+  // Draft editing, selection, history, copy & telemetry popover
   const [selectedPassage, setSelectedPassage] = useState<string>("");
   const [driftBusy, setDriftBusy] = useState(false);
   const [draftGenBusy, setDraftGenBusy] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [driftMeta, setDriftMeta] = useState<{
     embeddingModel?: string;
     summary?: string;
@@ -255,24 +268,81 @@ function StudioInner() {
     void logUsageToCloud(entry);
   }
 
-  function updateDraft(id: string, patch: Partial<StudioDraft>) {
-    setWorkspace((prev) => ({
-      ...prev,
-      drafts: prev.drafts.map((d) =>
-        d.id === id
-          ? { ...d, ...patch, updatedAt: new Date().toISOString() }
-          : d,
-      ),
-    }));
+  function updateDraft(
+    id: string,
+    patch: Partial<StudioDraft>,
+    snapshotNote?: string,
+  ) {
+    setWorkspace((prev) => {
+      let updatedTarget: StudioDraft | undefined;
+      const drafts = prev.drafts.map((d) => {
+        if (d.id !== id) return d;
+        const versionHistory =
+          snapshotNote && patch.content && patch.content !== d.content
+            ? [
+                {
+                  timestamp: new Date().toISOString(),
+                  note: snapshotNote,
+                  content: d.content,
+                },
+                ...(d.versionHistory ?? []),
+              ].slice(0, 12)
+            : d.versionHistory;
+        updatedTarget = {
+          ...d,
+          ...patch,
+          versionHistory,
+          updatedAt: new Date().toISOString(),
+        };
+        return updatedTarget;
+      });
+      if (updatedTarget && prev.mode === "live") {
+        void upsertDraftInCloud(updatedTarget, prev.mode).then((cloudId) => {
+          if (cloudId && updatedTarget && !updatedTarget.cloudId) {
+            setWorkspace((curr) => ({
+              ...curr,
+              drafts: curr.drafts.map((item) =>
+                item.id === id ? { ...item, cloudId } : item,
+              ),
+            }));
+          }
+        });
+      }
+      return { ...prev, drafts };
+    });
   }
 
   function discardRecognition(recId: string) {
-    setWorkspace((prev) => ({
-      ...prev,
-      recognitions: prev.recognitions.map((r) =>
-        r.id === recId ? { ...r, status: "discarded" } : r,
-      ),
-    }));
+    setWorkspace((prev) => {
+      const target = prev.recognitions.find((r) => r.id === recId);
+      if (target?.cloudId) {
+        void discardRecognitionInCloud(target.cloudId, prev.mode);
+      }
+      return {
+        ...prev,
+        recognitions: prev.recognitions.map((r) =>
+          r.id === recId ? { ...r, status: "discarded" } : r,
+        ),
+      };
+    });
+  }
+
+  function handleCopyDraft() {
+    if (!activeDraft || typeof navigator === "undefined") return;
+    void navigator.clipboard.writeText(activeDraft.content);
+    setCopiedId(activeDraft.id);
+    setTimeout(() => setCopiedId(null), 1800);
+  }
+
+  function handleExportFoundationMd() {
+    const md = exportFoundationMarkdown(workspace);
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(workspace.displayName || "selfstack").toLowerCase().replace(/\s+/g, "-")}-foundation.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   async function handleRunVoiceDrift() {
@@ -363,10 +433,25 @@ function StudioInner() {
         status: "in_progress",
         updatedAt: new Date().toISOString(),
       };
-      setWorkspace((prev) => ({
-        ...prev,
-        drafts: [newDraft, ...prev.drafts],
-      }));
+      setWorkspace((prev) => {
+        const next = {
+          ...prev,
+          drafts: [newDraft, ...prev.drafts],
+        };
+        if (prev.mode === "live") {
+          void upsertDraftInCloud(newDraft, prev.mode).then((cloudId) => {
+            if (cloudId) {
+              setWorkspace((curr) => ({
+                ...curr,
+                drafts: curr.drafts.map((d) =>
+                  d.id === newDraft.id ? { ...d, cloudId } : d,
+                ),
+              }));
+            }
+          });
+        }
+        return next;
+      });
       setActiveSurface({ type: "draft", id: newDraft.id });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not generate draft.");
@@ -454,6 +539,18 @@ function StudioInner() {
             recognitions: [newRec, ...prev.recognitions],
           };
           void syncWorkspaceToCloud(next);
+          if (prev.mode === "live") {
+            void insertRecognitionInCloud(newRec, prev.mode).then((cloudId) => {
+              if (cloudId) {
+                setWorkspace((curr) => ({
+                  ...curr,
+                  recognitions: curr.recognitions.map((r) =>
+                    r.id === newRec.id ? { ...r, cloudId } : r,
+                  ),
+                }));
+              }
+            });
+          }
           return next;
         });
       }
@@ -487,17 +584,21 @@ function StudioInner() {
           .replace(/\n{3,}/g, "\n\n")
           .trim()
       : activeDraft.content;
-    updateDraft(activeDraft.id, {
-      content: nextContent,
-      voiceDrift: activeDraft.voiceDrift
-        ? {
-            ...activeDraft.voiceDrift,
-            flaggedPassages: activeDraft.voiceDrift.flaggedPassages.filter(
-              (p) => p.excerpt !== excerpt,
-            ),
-          }
-        : undefined,
-    });
+    updateDraft(
+      activeDraft.id,
+      {
+        content: nextContent,
+        voiceDrift: activeDraft.voiceDrift
+          ? {
+              ...activeDraft.voiceDrift,
+              flaggedPassages: activeDraft.voiceDrift.flaggedPassages.filter(
+                (p) => p.excerpt !== excerpt,
+              ),
+            }
+          : undefined,
+      },
+      `Before Voice Drift fix`,
+    );
   }
 
   const studioDrafts = workspace.drafts.filter((d) => d.status !== "published");
@@ -569,15 +670,27 @@ function StudioInner() {
             </button>
           </div>
 
-          <span className="text-muted">
+          <button
+            type="button"
+            onClick={() => setTelemetryOpen((o) => !o)}
+            className="text-muted hover:text-foreground"
+            title="Inspect live Amazon Bedrock model & cost breakdown"
+          >
             Bedrock: <span className="text-foreground">${totalCostUsd.toFixed(5)}</span>
-          </span>
+          </button>
 
           <Link
             href="/onboarding"
-            className="text-muted hover:text-foreground"
+            className="hidden text-muted hover:text-foreground sm:inline"
           >
             Shaping Wizard
+          </Link>
+          <Link
+            href="/settings"
+            className="p-1 text-muted hover:text-foreground"
+            title="Account & Workspace Settings"
+          >
+            <Settings className="h-3.5 w-3.5" />
           </Link>
           <Link
             href="/auth"
@@ -868,13 +981,13 @@ function StudioInner() {
                   <span className="text-[10px] uppercase tracking-[0.2em] text-accent">
                     Draft Surface · {activeDraft.kind.replace("_", " ")}
                   </span>
-                  <input
-                    type="text"
+                  <textarea
+                    rows={2}
                     value={activeDraft.title}
                     onChange={(e) =>
                       updateDraft(activeDraft.id, { title: e.target.value })
                     }
-                    className="font-editorial mt-1.5 w-full bg-transparent text-2xl font-light text-foreground focus:outline-none sm:text-3xl"
+                    className="font-editorial mt-1.5 w-full resize-none bg-transparent text-2xl font-light leading-snug text-foreground focus:outline-none sm:text-3xl"
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -890,6 +1003,31 @@ function StudioInner() {
                       <ShieldAlert className="h-3.5 w-3.5" />
                     )}
                     Check Voice Drift
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyDraft}
+                    className="inline-flex items-center gap-1.5 border border-border-strong px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-muted hover:border-foreground hover:text-foreground"
+                  >
+                    {copiedId === activeDraft.id ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryOpen((o) => !o)}
+                    className="inline-flex items-center gap-1.5 border border-border px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-muted hover:border-border-strong hover:text-foreground"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    History ({activeDraft.versionHistory?.length ?? 0})
                   </button>
                   <button
                     type="button"
@@ -909,6 +1047,57 @@ function StudioInner() {
                       : "Publish"}
                   </button>
                 </div>
+
+                {historyOpen && (
+                  <div className="border border-border bg-surface p-4 space-y-2.5">
+                    <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.16em] text-muted">
+                      <span>Version Snapshots</span>
+                      <button
+                        type="button"
+                        onClick={() => setHistoryOpen(false)}
+                        className="hover:text-foreground"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    {!activeDraft.versionHistory?.length ? (
+                      <p className="text-xs text-muted">
+                        Snapshots appear automatically whenever the Conductor or
+                        Voice Drift modifies this draft.
+                      </p>
+                    ) : (
+                      activeDraft.versionHistory.map((snap, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-center justify-between gap-3 border border-border bg-background/60 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-foreground">
+                              {snap.note}
+                            </p>
+                            <p className="text-[10px] text-muted">
+                              {new Date(snap.timestamp).toLocaleTimeString()}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateDraft(
+                                activeDraft.id,
+                                { content: snap.content },
+                                "Before restoring snapshot",
+                              );
+                              setHistoryOpen(false);
+                            }}
+                            className="shrink-0 text-[10px] uppercase tracking-[0.14em] text-accent hover:underline"
+                          >
+                            Restore
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Clean Editorial Writing Canvas */}
@@ -1042,14 +1231,24 @@ function StudioInner() {
                     hand.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={draftGenBusy}
-                  onClick={() => handleGenerateDraft("linkedin_about")}
-                  className="border border-border-strong px-3.5 py-2 text-[11px] uppercase tracking-[0.14em] text-foreground hover:border-accent disabled:opacity-50"
-                >
-                  Generate LinkedIn About
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportFoundationMd}
+                    className="inline-flex items-center gap-1.5 border border-border px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-muted hover:border-border-strong hover:text-foreground"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export .md
+                  </button>
+                  <button
+                    type="button"
+                    disabled={draftGenBusy}
+                    onClick={() => handleGenerateDraft("linkedin_about")}
+                    className="border border-border-strong px-3.5 py-2 text-[11px] uppercase tracking-[0.14em] text-foreground hover:border-accent disabled:opacity-50"
+                  >
+                    Generate LinkedIn About
+                  </button>
+                </div>
               </div>
 
               {/* Trajectory */}
@@ -1213,9 +1412,11 @@ function StudioInner() {
                     <button
                       type="button"
                       onClick={() =>
-                        updateDraft(activeDraft.id, {
-                          content: m.suggestedDraftUpdate!.updatedContent,
-                        })
+                        updateDraft(
+                          activeDraft.id,
+                          { content: m.suggestedDraftUpdate!.updatedContent },
+                          `Before Conductor: ${m.suggestedDraftUpdate!.note}`,
+                        )
                       }
                       className="shrink-0 border border-foreground bg-foreground px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] text-background hover:bg-transparent hover:text-foreground"
                     >
@@ -1289,6 +1490,53 @@ function StudioInner() {
           </form>
         </aside>
       </div>
+      {/* Bedrock Telemetry Popover */}
+      {telemetryOpen && (
+        <div className="fixed right-4 top-14 z-50 w-96 max-w-[calc(100vw-2rem)] border border-border-strong bg-surface p-4 shadow-2xl">
+          <div className="flex items-center justify-between border-b border-border pb-2.5">
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.2em] text-accent">
+                Amazon Bedrock Telemetry
+              </p>
+              <p className="text-[11px] text-muted">
+                Total session cost: ${totalCostUsd.toFixed(5)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTelemetryOpen(false)}
+              className="p-1 text-muted hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="mt-3 max-h-60 space-y-2 overflow-y-auto text-[11px]">
+            {workspace.usageLogs.length === 0 ? (
+              <p className="text-muted">
+                No Bedrock invocations in this session yet. Run Voice Drift or
+                ask the Conductor to see real per-call costs.
+              </p>
+            ) : (
+              workspace.usageLogs.map((u) => (
+                <div
+                  key={u.id}
+                  className="flex items-start justify-between gap-2 border border-border bg-background/60 p-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-foreground">{u.operation}</p>
+                    <p className="truncate text-[10px] text-muted">
+                      {u.modelId} · {u.inputTokens}in/{u.outputTokens}out
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-accent">
+                    ${u.estimatedCostUsd.toFixed(5)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

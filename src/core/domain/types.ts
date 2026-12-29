@@ -144,6 +144,7 @@ export interface BrandSkeleton {
 
 export interface Recognition {
   id: string;
+  cloudId?: number;
   area: "trajectory" | "identity" | "capability";
   statement: string;
   status: "provisional" | "discarded";
@@ -159,12 +160,20 @@ export interface VoiceDriftResult {
   }>;
 }
 
+export interface DraftSnapshot {
+  timestamp: string;
+  note: string;
+  content: string;
+}
+
 export interface StudioDraft {
   id: string;
+  cloudId?: number;
   title: string;
   kind: "signature_pov" | "post" | "linkedin_about";
   content: string;
   status: "in_progress" | "stalled" | "published";
   voiceDrift?: VoiceDriftResult;
+  versionHistory?: DraftSnapshot[];
   updatedAt: string;
 }
