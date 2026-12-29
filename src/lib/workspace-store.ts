@@ -5,6 +5,8 @@ import type {
   ObservedIdentity,
   Recognition,
   StudioDraft,
+  WorkBucket,
+  WorkSeed,
 } from "@/core/domain/types";
 import { SAMPLE_FOUNDER, type SignalCluster } from "@/core/demo/sample-founder";
 import { getBackendClient, hasBackendConfig } from "@/lib/backend-client";
@@ -31,6 +33,8 @@ export interface WorkspaceState {
   recognitions: Recognition[];
   signals: SignalCluster[];
   drafts: StudioDraft[];
+  workBuckets: WorkBucket[];
+  workSeeds: WorkSeed[];
   usageLogs: UsageEntry[];
   onboardingCompleted: boolean;
   preferredEngine: "nova" | "claude";
@@ -103,6 +107,17 @@ export function createEmptyWorkspace(): WorkspaceState {
     recognitions: [],
     signals: [],
     drafts: [],
+    workBuckets: [
+      {
+        id: "wb-default-skills",
+        slug: "skills-and-offerings",
+        name: "Skills & Offerings",
+        intent:
+          "Tools, workflows, and references for evolving my craft and client offerings.",
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    workSeeds: [],
     usageLogs: [],
     onboardingCompleted: false,
     preferredEngine: "nova",
@@ -121,6 +136,8 @@ export function createDemoWorkspace(): WorkspaceState {
     recognitions: SAMPLE_FOUNDER.recognitions,
     signals: SAMPLE_FOUNDER.signals,
     drafts: SAMPLE_FOUNDER.drafts,
+    workBuckets: SAMPLE_FOUNDER.workBuckets,
+    workSeeds: SAMPLE_FOUNDER.workSeeds,
     usageLogs: [],
     onboardingCompleted: true,
     preferredEngine: "nova",
@@ -325,6 +342,85 @@ export async function discardRecognitionInCloud(
   }
 }
 
+export async function upsertWorkBucketInCloud(
+  bucket: WorkBucket,
+  mode: "live" | "demo",
+): Promise<number | null> {
+  if (!hasBackendConfig() || mode === "demo") return null;
+  try {
+    const client = getBackendClient();
+    const { data: sessionData } = await client.auth.getSession();
+    const userId = sessionData?.session?.user?.id;
+    if (!userId) return null;
+
+    const { data } = await client
+      .from("work_buckets")
+      .upsert(
+        {
+          owner_id: userId,
+          slug: bucket.slug,
+          name: bucket.name,
+          intent: bucket.intent,
+          webhook_url: bucket.webhookUrl ?? "",
+        },
+        { onConflict: "owner_id,slug" },
+      )
+      .select("id")
+      .single();
+    return data?.id ? Number(data.id) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function insertWorkSeedInCloud(
+  seed: WorkSeed,
+  mode: "live" | "demo",
+): Promise<number | null> {
+  if (!hasBackendConfig() || mode === "demo") return null;
+  try {
+    const client = getBackendClient();
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData?.session?.user?.id) return null;
+
+    const { data } = await client
+      .from("work_seeds")
+      .insert({
+        bucket_slug: seed.bucketSlug,
+        title: seed.title,
+        source_url: seed.sourceUrl ?? "",
+        raw_text: seed.rawText,
+        takeaway: seed.takeaway,
+        why_it_matters: seed.whyItMatters,
+        status: seed.status,
+      })
+      .select("id")
+      .single();
+    return data?.id ? Number(data.id) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateWorkSeedStatusInCloud(
+  cloudId: number | undefined,
+  status: WorkSeed["status"],
+  mode: "live" | "demo",
+): Promise<void> {
+  if (!hasBackendConfig() || mode === "demo" || !cloudId) return;
+  try {
+    const client = getBackendClient();
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData?.session?.user?.id) return;
+    await client
+      .from("work_seeds")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("id", cloudId);
+  } catch {
+    // Non-blocking
+  }
+}
+
 /**
  * Full migration of a local workspace up to Amplify Gen 3 Postgres right after sign-in/sign-up.
  */
@@ -339,6 +435,10 @@ export async function syncFullWorkspaceToCloud(
     ...state.recognitions
       .filter((r) => !r.cloudId)
       .map((r) => insertRecognitionInCloud(r, "live")),
+    ...(state.workBuckets ?? []).map((b) => upsertWorkBucketInCloud(b, "live")),
+    ...(state.workSeeds ?? [])
+      .filter((s) => !s.cloudId)
+      .map((s) => insertWorkSeedInCloud(s, "live")),
   ]);
   return true;
 }
@@ -369,22 +469,31 @@ export async function loadWorkspaceFromCloud(): Promise<Partial<WorkspaceState> 
     const { data: sessionData } = await client.auth.getSession();
     if (!sessionData?.session?.user?.id) return null;
 
-    const [profileRes, recsRes, draftsRes, logsRes] = await Promise.all([
-      client.from("founder_profiles").select("*").maybeSingle(),
-      client
-        .from("recognitions")
-        .select("*")
-        .order("created_at", { ascending: false }),
-      client
-        .from("studio_drafts")
-        .select("*")
-        .order("updated_at", { ascending: false }),
-      client
-        .from("ai_usage_logs")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(50),
-    ]);
+    const [profileRes, recsRes, draftsRes, logsRes, bucketsRes, seedsRes] =
+      await Promise.all([
+        client.from("founder_profiles").select("*").maybeSingle(),
+        client
+          .from("recognitions")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        client
+          .from("studio_drafts")
+          .select("*")
+          .order("updated_at", { ascending: false }),
+        client
+          .from("ai_usage_logs")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(50),
+        client
+          .from("work_buckets")
+          .select("*")
+          .order("created_at", { ascending: true }),
+        client
+          .from("work_seeds")
+          .select("*")
+          .order("created_at", { ascending: false }),
+      ]);
 
     if (!profileRes.data) return null;
 
@@ -440,6 +549,33 @@ export async function loadWorkspaceFromCloud(): Promise<Partial<WorkspaceState> 
           outputTokens: Number(u.output_tokens ?? 0),
           estimatedCostUsd: Number(u.estimated_cost_usd ?? 0),
           createdAt: u.created_at,
+        }),
+      ),
+      workBuckets: (bucketsRes.data ?? []).map(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (b: any) => ({
+          id: `cloud-wb-${b.id}`,
+          cloudId: Number(b.id),
+          slug: b.slug,
+          name: b.name,
+          intent: b.intent ?? "",
+          webhookUrl: b.webhook_url ?? "",
+          createdAt: b.created_at,
+        }),
+      ),
+      workSeeds: (seedsRes.data ?? []).map(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (s: any) => ({
+          id: `cloud-ws-${s.id}`,
+          cloudId: Number(s.id),
+          bucketSlug: s.bucket_slug,
+          title: s.title,
+          sourceUrl: s.source_url ?? "",
+          rawText: s.raw_text ?? "",
+          takeaway: s.takeaway ?? "",
+          whyItMatters: s.why_it_matters ?? "",
+          status: s.status,
+          createdAt: s.created_at,
         }),
       ),
     };

@@ -177,3 +177,26 @@ export interface StudioDraft {
   versionHistory?: DraftSnapshot[];
   updatedAt: string;
 }
+
+export interface WorkBucket {
+  id: string;
+  cloudId?: number;
+  slug: string;
+  name: string;
+  intent: string;
+  webhookUrl?: string;
+  createdAt: string;
+}
+
+export interface WorkSeed {
+  id: string;
+  cloudId?: number;
+  bucketSlug: string;
+  title: string;
+  sourceUrl?: string;
+  rawText: string;
+  takeaway: string;
+  whyItMatters: string;
+  status: "unread" | "briefed" | "graduated" | "archived";
+  createdAt: string;
+}

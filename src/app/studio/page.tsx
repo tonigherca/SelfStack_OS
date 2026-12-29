@@ -24,13 +24,18 @@ import {
   Download,
   Settings,
   X,
+  FolderKanban,
+  Inbox,
 } from "lucide-react";
 import { exportFoundationMarkdown } from "@/core/export/markdown";
+import { WorkStackSurface } from "@/components/studio/WorkStackSurface";
 import type {
   Recognition,
   RichnessLevel,
   StudioDraft,
   VoiceDriftResult,
+  WorkBucket,
+  WorkSeed,
 } from "@/core/domain/types";
 import type { SignalCluster } from "@/core/demo/sample-founder";
 import { getAuthHeaders, getBackendClient, hasBackendConfig } from "@/lib/backend-client";
@@ -39,12 +44,15 @@ import {
   createEmptyWorkspace,
   discardRecognitionInCloud,
   insertRecognitionInCloud,
+  insertWorkSeedInCloud,
   loadLocalWorkspace,
   loadWorkspaceFromCloud,
   logUsageToCloud,
   saveLocalWorkspace,
   syncWorkspaceToCloud,
+  updateWorkSeedStatusInCloud,
   upsertDraftInCloud,
+  upsertWorkBucketInCloud,
   type UsageEntry,
   type WorkspaceState,
 } from "@/lib/workspace-store";
@@ -52,7 +60,8 @@ import {
 type ActiveSurface =
   | { type: "signal"; id: string }
   | { type: "draft"; id: string }
-  | { type: "foundation" };
+  | { type: "foundation" }
+  | { type: "workstack"; slug: string };
 
 interface ConductorMessage {
   id: string;
@@ -100,6 +109,16 @@ function StudioInner() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
+
+  // Seedfeed Drop & New Work Bucket state
+  const [seedDropOpen, setSeedDropOpen] = useState(false);
+  const [seedText, setSeedText] = useState("");
+  const [seedUrl, setSeedUrl] = useState("");
+  const [seedMode, setSeedMode] = useState<"auto" | "story" | "work">("auto");
+  const [seedBusy, setSeedBusy] = useState(false);
+  const [newBucketOpen, setNewBucketOpen] = useState(false);
+  const [newBucketName, setNewBucketName] = useState("");
+  const [newBucketIntent, setNewBucketIntent] = useState("");
   const [driftMeta, setDriftMeta] = useState<{
     embeddingModel?: string;
     summary?: string;
@@ -223,12 +242,19 @@ function StudioInner() {
       ? workspace.signals.find((s) => s.id === activeSurface.id)
       : undefined;
 
+  const activeWorkBucket: WorkBucket | undefined =
+    activeSurface.type === "workstack"
+      ? (workspace.workBuckets ?? []).find((b) => b.slug === activeSurface.slug)
+      : undefined;
+
   const conductorMode =
     activeSurface.type === "signal"
       ? "Discovery"
       : activeSurface.type === "draft"
         ? "Articulation"
-        : "Reflection";
+        : activeSurface.type === "workstack"
+          ? "WorkStack"
+          : "Reflection";
 
   const totalCostUsd = useMemo(
     () => workspace.usageLogs.reduce((sum, u) => sum + u.estimatedCostUsd, 0),
@@ -343,6 +369,214 @@ function StudioInner() {
     a.download = `${(workspace.displayName || "selfstack").toLowerCase().replace(/\s+/g, "-")}-foundation.md`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  function handleCreateBucket(e: React.FormEvent) {
+    e.preventDefault();
+    const name = newBucketName.trim();
+    if (!name) return;
+    const slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    const bucket: WorkBucket = {
+      id: `wb-${Date.now()}`,
+      slug: slug || `bucket-${Date.now()}`,
+      name,
+      intent: newBucketIntent.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    setWorkspace((prev) => {
+      const exists = (prev.workBuckets ?? []).some((b) => b.slug === bucket.slug);
+      if (exists) return prev;
+      void upsertWorkBucketInCloud(bucket, prev.mode);
+      return {
+        ...prev,
+        workBuckets: [...(prev.workBuckets ?? []), bucket],
+      };
+    });
+    setNewBucketName("");
+    setNewBucketIntent("");
+    setNewBucketOpen(false);
+    setActiveSurface({ type: "workstack", slug: bucket.slug });
+  }
+
+  function handleUpdateBucket(slug: string, patch: Partial<WorkBucket>) {
+    setWorkspace((prev) => {
+      let updated: WorkBucket | undefined;
+      const workBuckets = (prev.workBuckets ?? []).map((b) => {
+        if (b.slug !== slug) return b;
+        updated = { ...b, ...patch };
+        return updated;
+      });
+      if (updated) {
+        void upsertWorkBucketInCloud(updated, prev.mode);
+      }
+      return { ...prev, workBuckets };
+    });
+  }
+
+  function handleUpdateWorkSeedStatus(
+    seedId: string,
+    status: WorkSeed["status"],
+  ) {
+    setWorkspace((prev) => {
+      const target = (prev.workSeeds ?? []).find((s) => s.id === seedId);
+      if (target?.cloudId) {
+        void updateWorkSeedStatusInCloud(target.cloudId, status, prev.mode);
+      }
+      return {
+        ...prev,
+        workSeeds: (prev.workSeeds ?? []).map((s) =>
+          s.id === seedId ? { ...s, status } : s,
+        ),
+      };
+    });
+  }
+
+  function handleGraduateWorkSeedToStory(seed: WorkSeed) {
+    const newCluster: SignalCluster = {
+      id: `sig-grad-${Date.now()}`,
+      title: seed.title,
+      pillar: `From WorkStack · ${seed.bucketSlug}`,
+      relevance: "high",
+      summary: `${seed.takeaway} ${seed.whyItMatters}`.trim(),
+      rawItems: [
+        {
+          source: seed.sourceUrl || `WorkStack (${seed.bucketSlug})`,
+          excerpt: seed.rawText || seed.takeaway,
+        },
+      ],
+    };
+    setWorkspace((prev) => {
+      if (seed.cloudId) {
+        void updateWorkSeedStatusInCloud(seed.cloudId, "graduated", prev.mode);
+      }
+      return {
+        ...prev,
+        signals: [newCluster, ...prev.signals],
+        workSeeds: (prev.workSeeds ?? []).map((s) =>
+          s.id === seed.id ? { ...s, status: "graduated" } : s,
+        ),
+      };
+    });
+    setActiveSurface({ type: "signal", id: newCluster.id });
+  }
+
+  async function handleSubmitSeed(e: React.FormEvent) {
+    e.preventDefault();
+    if (!seedText.trim() || seedBusy) return;
+    setError(null);
+    setSeedBusy(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/seeds/triage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({
+          rawText: seedText.trim(),
+          sourceUrl: seedUrl.trim() || undefined,
+          mode: seedMode,
+          buckets: (workspace.workBuckets ?? []).map((b) => ({
+            slug: b.slug,
+            name: b.name,
+            intent: b.intent,
+            webhookUrl: b.webhookUrl,
+          })),
+          foundationContext: {
+            povStatement: workspace.skeleton.voiceDraft.povStatement,
+            contrarianBelief: workspace.skeleton.identity.contrarianBelief,
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Seed triage failed.");
+        return;
+      }
+      recordUsage(json.usage);
+      const t = json.triage;
+
+      if (t.destination === "story") {
+        const newSig: SignalCluster = {
+          id: `sig-${Date.now()}`,
+          title: t.title || seedText.slice(0, 60),
+          pillar: t.pillar || "StoryStack Signal",
+          relevance: "high",
+          summary: t.summary || t.takeaway || "",
+          rawItems: [
+            {
+              source: seedUrl.trim() || "Seedfeed Drop",
+              excerpt: seedText.trim(),
+            },
+          ],
+        };
+        setWorkspace((prev) => ({
+          ...prev,
+          signals: [newSig, ...prev.signals],
+        }));
+        setActiveSurface({ type: "signal", id: newSig.id });
+      } else {
+        const targetSlug =
+          t.bucketSlug ||
+          (workspace.workBuckets?.[0]?.slug ?? "skills-and-offerings");
+        const newSeed: WorkSeed = {
+          id: `ws-${Date.now()}`,
+          bucketSlug: targetSlug,
+          title: t.title || seedText.slice(0, 60),
+          sourceUrl: seedUrl.trim() || undefined,
+          rawText: seedText.trim(),
+          takeaway: t.takeaway || seedText.trim(),
+          whyItMatters: t.whyItMatters || "",
+          status: "unread",
+          createdAt: new Date().toISOString(),
+        };
+
+        setWorkspace((prev) => {
+          let nextBuckets = prev.workBuckets ?? [];
+          if (
+            !nextBuckets.some((b) => b.slug === targetSlug) &&
+            t.suggestedNewBucket
+          ) {
+            const nb: WorkBucket = {
+              id: `wb-${Date.now()}`,
+              slug: targetSlug,
+              name: t.suggestedNewBucket.name || targetSlug,
+              intent: t.suggestedNewBucket.intent || "",
+              createdAt: new Date().toISOString(),
+            };
+            nextBuckets = [...nextBuckets, nb];
+            void upsertWorkBucketInCloud(nb, prev.mode);
+          }
+          if (prev.mode === "live") {
+            void insertWorkSeedInCloud(newSeed, prev.mode).then((cloudId) => {
+              if (cloudId) {
+                setWorkspace((curr) => ({
+                  ...curr,
+                  workSeeds: (curr.workSeeds ?? []).map((s) =>
+                    s.id === newSeed.id ? { ...s, cloudId } : s,
+                  ),
+                }));
+              }
+            });
+          }
+          return {
+            ...prev,
+            workBuckets: nextBuckets,
+            workSeeds: [newSeed, ...(prev.workSeeds ?? [])],
+          };
+        });
+        setActiveSurface({ type: "workstack", slug: targetSlug });
+      }
+
+      setSeedText("");
+      setSeedUrl("");
+      setSeedDropOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not triage seed.");
+    } finally {
+      setSeedBusy(false);
+    }
   }
 
   async function handleRunVoiceDrift() {
@@ -502,8 +736,17 @@ function StudioInner() {
             role: m.role,
             content: m.content,
           })),
-          activeSurface: activeSurface.type,
-          surfacePayload,
+          activeSurface:
+            activeSurface.type === "workstack" ? "signal" : activeSurface.type,
+          surfacePayload:
+            activeSurface.type === "workstack" && activeWorkBucket
+              ? {
+                  workBucket: activeWorkBucket,
+                  seeds: (workspace.workSeeds ?? []).filter(
+                    (s) => s.bucketSlug === activeWorkBucket.slug,
+                  ),
+                }
+              : surfacePayload,
           selectedPassage: selectedPassage || undefined,
           foundationContext: {
             displayName: workspace.displayName,
@@ -710,12 +953,22 @@ function StudioInner() {
           }`}
         >
           <div className="overflow-y-auto p-3 space-y-6">
-            {/* NOW */}
+            {/* NOW (STORYSTACK SIGNALS) */}
             <div>
               {!leftCollapsed && (
-                <p className="px-2 text-[10px] uppercase tracking-[0.2em] text-accent">
-                  Now
-                </p>
+                <div className="flex items-center justify-between px-2">
+                  <p className="text-[10px] uppercase tracking-[0.2em] text-accent">
+                    Now · StoryStack
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSeedDropOpen(true)}
+                    className="inline-flex items-center gap-1 text-[10px] text-accent hover:underline"
+                    title="Drop a bookmark, URL, or note into the Seedfeed"
+                  >
+                    <Inbox className="h-3 w-3" /> + Seed
+                  </button>
+                </div>
               )}
               <div className="mt-2 space-y-1">
                 {workspace.signals.map((sig) => {
@@ -822,6 +1075,103 @@ function StudioInner() {
                   </span>
                 )}
               </button>
+            </div>
+
+            {/* WORKSTACK BUCKETS (DOWNSTREAM HANDOFF) */}
+            <div>
+              {!leftCollapsed && (
+                <div className="flex items-center justify-between px-2">
+                  <p className="text-[10px] uppercase tracking-[0.2em] text-muted">
+                    WorkStack
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setNewBucketOpen((o) => !o)}
+                    className="inline-flex items-center gap-1 text-[10px] text-accent hover:underline"
+                  >
+                    <Plus className="h-3 w-3" /> Bucket
+                  </button>
+                </div>
+              )}
+
+              {!leftCollapsed && newBucketOpen && (
+                <form
+                  onSubmit={handleCreateBucket}
+                  className="mt-2 space-y-1.5 border border-border bg-background/80 p-2.5"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={newBucketName}
+                    onChange={(e) => setNewBucketName(e.target.value)}
+                    placeholder="Bucket name (e.g. AI Video)"
+                    className="w-full border border-border-strong bg-background px-2 py-1 text-[11px] focus:border-accent focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={newBucketIntent}
+                    onChange={(e) => setNewBucketIntent(e.target.value)}
+                    placeholder="1-line intent..."
+                    className="w-full border border-border bg-background px-2 py-1 text-[11px] focus:border-accent focus:outline-none"
+                  />
+                  <div className="flex justify-end gap-2 pt-1 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setNewBucketOpen(false)}
+                      className="text-muted hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="text-accent hover:underline"
+                    >
+                      Create
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="mt-2 space-y-1">
+                {(workspace.workBuckets ?? []).map((bucket) => {
+                  const unread = (workspace.workSeeds ?? []).filter(
+                    (s) =>
+                      s.bucketSlug === bucket.slug && s.status === "unread",
+                  ).length;
+                  const isActive =
+                    activeSurface.type === "workstack" &&
+                    activeSurface.slug === bucket.slug;
+                  return (
+                    <button
+                      key={bucket.id}
+                      type="button"
+                      onClick={() =>
+                        setActiveSurface({
+                          type: "workstack",
+                          slug: bucket.slug,
+                        })
+                      }
+                      className={`flex w-full items-center justify-between gap-2 px-2 py-2 text-left text-xs transition-colors ${
+                        isActive
+                          ? "bg-surface-elevated text-foreground border-l-2 border-accent"
+                          : "text-muted hover:bg-surface-elevated/50 hover:text-foreground"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <FolderKanban className="h-3.5 w-3.5 shrink-0" />
+                        {!leftCollapsed && (
+                          <span className="truncate">{bucket.name}</span>
+                        )}
+                      </span>
+                      {!leftCollapsed && unread > 0 && (
+                        <span className="shrink-0 text-[10px] text-accent">
+                          {unread}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* PUBLISHED */}
@@ -1215,6 +1565,21 @@ function StudioInner() {
             </div>
           )}
 
+          {/* SURFACE 4: WORKSTACK BUCKET & AGENT HANDOFF */}
+          {activeSurface.type === "workstack" && activeWorkBucket && (
+            <WorkStackSurface
+              bucket={activeWorkBucket}
+              seeds={(workspace.workSeeds ?? []).filter(
+                (s) => s.bucketSlug === activeWorkBucket.slug,
+              )}
+              displayName={workspace.displayName}
+              isDemo={workspace.mode === "demo"}
+              onUpdateSeedStatus={handleUpdateWorkSeedStatus}
+              onGraduateToStory={handleGraduateWorkSeedToStory}
+              onUpdateBucket={handleUpdateBucket}
+            />
+          )}
+
           {/* SURFACE 3: READ-ONLY FOUNDATION DOCUMENT */}
           {activeSurface.type === "foundation" && (
             <div className="mx-auto max-w-2xl space-y-8">
@@ -1490,6 +1855,104 @@ function StudioInner() {
           </form>
         </aside>
       </div>
+      {/* Seedfeed Drop Modal (StoryStack vs WorkStack Triage) */}
+      {seedDropOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSubmitSeed}
+            className="w-full max-w-lg border border-border-strong bg-surface p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.22em] text-accent">
+                  Seedfeed Triage
+                </p>
+                <p className="mt-0.5 text-xs text-muted">
+                  Drop an X bookmark, article link, or raw note.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSeedDropOpen(false)}
+                className="p-1 text-muted hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
+                Bookmark / Note / Thought
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={seedText}
+                onChange={(e) => setSeedText(e.target.value)}
+                placeholder="Paste a bookmark summary, workflow tip, or raw founder observation..."
+                className="mt-1.5 w-full border border-border-strong bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted/50 focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
+                Source URL (optional)
+              </label>
+              <input
+                type="text"
+                value={seedUrl}
+                onChange={(e) => setSeedUrl(e.target.value)}
+                placeholder="https://x.com/..."
+                className="mt-1.5 w-full border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted/45 focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <div className="flex border border-border text-[10px]">
+                {(
+                  [
+                    ["auto", "Auto-split"],
+                    ["story", "StoryStack"],
+                    ["work", "WorkStack"],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setSeedMode(m)}
+                    className={`px-2.5 py-1.5 uppercase tracking-[0.12em] ${
+                      seedMode === m
+                        ? "bg-accent text-background"
+                        : "text-muted hover:text-foreground"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="submit"
+                disabled={seedBusy || !seedText.trim()}
+                className="inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 text-xs uppercase tracking-[0.16em] text-background hover:bg-transparent hover:text-foreground disabled:opacity-50"
+              >
+                {seedBusy ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Routing…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Route Seed
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Bedrock Telemetry Popover */}
       {telemetryOpen && (
         <div className="fixed right-4 top-14 z-50 w-96 max-w-[calc(100vw-2rem)] border border-border-strong bg-surface p-4 shadow-2xl">

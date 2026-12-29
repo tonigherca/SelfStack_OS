@@ -3,6 +3,8 @@ import type {
   ObservedIdentity,
   Recognition,
   StudioDraft,
+  WorkBucket,
+  WorkSeed,
 } from "@/core/domain/types";
 
 export interface SignalCluster {
@@ -386,4 +388,66 @@ Third, before you spend $2,000 a month on another observability agent, run a fiv
       updatedAt: "2026-12-28T21:10:00Z",
     },
   ] satisfies StudioDraft[],
+  workBuckets: [
+    {
+      id: "wb-video",
+      slug: "ai-video-motion",
+      name: "AI Video & Motion",
+      intent:
+        "Tools, workflows, and references for building an AI-assisted video & motion offering for clients.",
+      createdAt: "2026-12-28T16:00:00Z",
+    },
+    {
+      id: "wb-pg-rd",
+      slug: "postgres-internals-rd",
+      name: "Postgres Internals R&D",
+      intent:
+        "Kernel-level IO, WAL compression, and lock-tree visualization techniques for future pg-locktrace releases.",
+      createdAt: "2026-12-28T16:05:00Z",
+    },
+  ] satisfies WorkBucket[],
+  workSeeds: [
+    {
+      id: "ws-1",
+      bucketSlug: "ai-video-motion",
+      title: "Consistent character keyframes with Veo + Remotion hybrid pipeline",
+      sourceUrl: "https://x.com/example/status/189001234",
+      rawText:
+        "Bookmark: Combining generative B-roll clips with deterministic Remotion typography overlays cuts client video turnaround from 4 days to 3 hours while keeping brand fonts crisp.",
+      takeaway:
+        "Use generative video only for atmospheric motion plates, and render all brand typography/UI callouts deterministically in Remotion.",
+      whyItMatters:
+        "Directly solves the biggest client objection to AI video marketing (garbled text & off-brand motion).",
+      status: "unread",
+      createdAt: "2026-12-28T19:10:00Z",
+    },
+    {
+      id: "ws-2",
+      bucketSlug: "ai-video-motion",
+      title: "Audio-first pacing beats visual prompt engineering in short product demos",
+      sourceUrl: "https://x.com/example/status/189009876",
+      rawText:
+        "Bookmark: Lock the 45-second voiceover rhythm and silence beats first before generating a single visual frame.",
+      takeaway:
+        "Script and time-lock the spoken narrative first; generate visuals to match beat markers instead of stitching random clips.",
+      whyItMatters:
+        "Gives a repeatable SOP for pitching fixed-scope product launch videos to technical founders.",
+      status: "unread",
+      createdAt: "2026-12-28T20:20:00Z",
+    },
+    {
+      id: "ws-3",
+      bucketSlug: "postgres-internals-rd",
+      title: "Postgres 18 async I/O (io_uring) benchmarks on NVMe",
+      sourceUrl: "https://pganalyze.com/blog/postgres-18-aio",
+      rawText:
+        "Notes on how pg_stat_io exposes read-ahead stalls differently under io_uring.",
+      takeaway:
+        "pg_stat_io gains new async read wait events that pg-locktrace can surface alongside lock trees.",
+      whyItMatters:
+        "Could power a v2.0 diagnostic panel for teams upgrading to Postgres 18.",
+      status: "unread",
+      createdAt: "2026-12-28T20:45:00Z",
+    },
+  ] satisfies WorkSeed[],
 };
