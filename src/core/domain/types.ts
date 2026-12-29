@@ -166,13 +166,36 @@ export interface DraftSnapshot {
   content: string;
 }
 
+export type PlatformId =
+  | "linkedin"
+  | "x_bluesky"
+  | "substack_blog"
+  | "github_hn";
+
+export interface PresenceRhythm {
+  primaryPlatform: PlatformId;
+  secondaryPlatform?: PlatformId;
+  postsPerWeek: number;
+  commentsPerWeek: number;
+  connectionsPerWeek: number;
+  releaseWebhookUrl?: string;
+  weeklyLog: {
+    weekKey: string;
+    comments: number;
+    connections: number;
+  };
+}
+
 export interface StudioDraft {
   id: string;
   cloudId?: number;
   title: string;
   kind: "signature_pov" | "post" | "linkedin_about";
   content: string;
-  status: "in_progress" | "stalled" | "published";
+  status: "in_progress" | "stalled" | "queued" | "published";
+  scheduledFor?: string;
+  publishedUrl?: string;
+  resonanceNote?: string;
   voiceDrift?: VoiceDriftResult;
   versionHistory?: DraftSnapshot[];
   updatedAt: string;

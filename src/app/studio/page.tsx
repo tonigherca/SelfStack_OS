@@ -27,9 +27,15 @@ import {
   FolderKanban,
   Inbox,
   Image as ImageIcon,
+  CalendarClock,
 } from "lucide-react";
 import { exportFoundationMarkdown } from "@/core/export/markdown";
+import {
+  computeNextReleaseSlot,
+  createDefaultPresenceRhythm,
+} from "@/core/cadence/platforms";
 import { WorkStackSurface } from "@/components/studio/WorkStackSurface";
+import { ReleaseQueueSurface } from "@/components/studio/ReleaseQueueSurface";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { FounderIdentityCard } from "@/components/visuals/FounderIdentityCard";
 import { PostVisualStudio } from "@/components/visuals/PostVisualStudio";
@@ -66,7 +72,8 @@ type ActiveSurface =
   | { type: "signal"; id: string }
   | { type: "draft"; id: string }
   | { type: "foundation" }
-  | { type: "workstack"; slug: string };
+  | { type: "workstack"; slug: string }
+  | { type: "queue" };
 
 interface ConductorMessage {
   id: string;
@@ -276,7 +283,9 @@ function StudioInner() {
         ? "Articulation"
         : activeSurface.type === "workstack"
           ? "WorkStack"
-          : "Reflection";
+          : activeSurface.type === "queue"
+            ? "Cadence"
+            : "Reflection";
 
   const totalCostUsd = useMemo(
     () => workspace.usageLogs.reduce((sum, u) => sum + u.estimatedCostUsd, 0),
@@ -908,7 +917,9 @@ function StudioInner() {
             content: m.content,
           })),
           activeSurface:
-            activeSurface.type === "workstack" ? "signal" : activeSurface.type,
+            activeSurface.type === "workstack" || activeSurface.type === "queue"
+              ? "foundation"
+              : activeSurface.type,
           surfacePayload:
             activeSurface.type === "workstack" && activeWorkBucket
               ? {
@@ -1016,10 +1027,19 @@ function StudioInner() {
     );
   }
 
-  const studioDrafts = workspace.drafts.filter((d) => d.status !== "published");
+  const studioDrafts = workspace.drafts.filter(
+    (d) => d.status === "in_progress" || d.status === "stalled",
+  );
+  const queuedDrafts = workspace.drafts.filter((d) => d.status === "queued");
   const publishedDrafts = workspace.drafts.filter(
     (d) => d.status === "published",
   );
+  const activeRhythm =
+    workspace.presenceRhythm ?? createDefaultPresenceRhythm("linkedin");
+  const runwayWeeks =
+    activeRhythm.postsPerWeek > 0
+      ? Number((queuedDrafts.length / activeRhythm.postsPerWeek).toFixed(1))
+      : 0;
   const activeRecognitions = workspace.recognitions.filter(
     (r) => r.status !== "discarded",
   );
@@ -1347,6 +1367,34 @@ function StudioInner() {
               </div>
             </div>
 
+            {/* RELEASE QUEUE & CADENCE */}
+            <div>
+              {!leftCollapsed && (
+                <p className="px-2 text-[10px] uppercase tracking-[0.2em] text-muted">
+                  Cadence
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveSurface({ type: "queue" })}
+                className={`mt-2 flex w-full items-center justify-between gap-2 px-2 py-2 text-left text-xs transition-colors ${
+                  activeSurface.type === "queue"
+                    ? "bg-surface-elevated text-foreground border-l-2 border-accent"
+                    : "text-muted hover:bg-surface-elevated/50 hover:text-foreground"
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                  {!leftCollapsed && <span>Release Queue</span>}
+                </span>
+                {!leftCollapsed && (
+                  <span className="shrink-0 text-[10px] text-accent">
+                    {runwayWeeks}w
+                  </span>
+                )}
+              </button>
+            </div>
+
             {/* PUBLISHED */}
             {publishedDrafts.length > 0 && (
               <div>
@@ -1566,6 +1614,28 @@ function StudioInner() {
                     <History className="h-3.5 w-3.5" />
                     History ({activeDraft.versionHistory?.length ?? 0})
                   </button>
+                  {activeDraft.status !== "queued" &&
+                    activeDraft.status !== "published" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextSlot = computeNextReleaseSlot(
+                            queuedDrafts,
+                            activeRhythm.postsPerWeek,
+                          );
+                          updateDraft(activeDraft.id, {
+                            status: "queued",
+                            scheduledFor: nextSlot,
+                          });
+                          setActiveSurface({ type: "queue" });
+                        }}
+                        className="inline-flex items-center gap-1.5 border border-border-strong px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-foreground hover:border-accent"
+                        title="Add finished draft to your Release Queue"
+                      >
+                        <CalendarClock className="h-3.5 w-3.5 text-accent" />
+                        Queue
+                      </button>
+                    )}
                   <button
                     type="button"
                     onClick={() =>
@@ -1784,6 +1854,29 @@ function StudioInner() {
                 </div>
               )}
             </div>
+          )}
+
+          {/* SURFACE 5: RELEASE QUEUE & PRESENCE RHYTHM */}
+          {activeSurface.type === "queue" && (
+            <ReleaseQueueSurface
+              rhythm={activeRhythm}
+              queuedDrafts={queuedDrafts}
+              publishedDrafts={publishedDrafts}
+              onChangeRhythm={(next) =>
+                setWorkspace((prev) => {
+                  const updated = { ...prev, presenceRhythm: next };
+                  void syncWorkspaceToCloud(updated);
+                  return updated;
+                })
+              }
+              onUpdateDraft={updateDraft}
+              onOpenDraft={(id) => setActiveSurface({ type: "draft", id })}
+              onLogResonanceToConductor={(draft, note) =>
+                void handleSendConductor(
+                  `I published "${draft.title}" and here's what actually resonated: "${note}". What should we recognize in my Foundation or lean into next?`,
+                )
+              }
+            />
           )}
 
           {/* SURFACE 4: WORKSTACK BUCKET & AGENT HANDOFF */}

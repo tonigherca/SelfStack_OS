@@ -3,12 +3,14 @@
 import type {
   BrandSkeleton,
   ObservedIdentity,
+  PresenceRhythm,
   Recognition,
   StudioDraft,
   VisualIdentity,
   WorkBucket,
   WorkSeed,
 } from "@/core/domain/types";
+import { createDefaultPresenceRhythm } from "@/core/cadence/platforms";
 import { SAMPLE_FOUNDER, type SignalCluster } from "@/core/demo/sample-founder";
 import { getBackendClient, hasBackendConfig } from "@/lib/backend-client";
 
@@ -37,6 +39,7 @@ export interface WorkspaceState {
   workBuckets: WorkBucket[];
   workSeeds: WorkSeed[];
   visualIdentity: VisualIdentity;
+  presenceRhythm: PresenceRhythm;
   usageLogs: UsageEntry[];
   onboardingCompleted: boolean;
   preferredEngine: "nova" | "claude";
@@ -125,6 +128,7 @@ export function createEmptyWorkspace(): WorkspaceState {
       portraitStyle: "monogram",
       handle: "",
     },
+    presenceRhythm: createDefaultPresenceRhythm("linkedin"),
     usageLogs: [],
     onboardingCompleted: false,
     preferredEngine: "nova",
@@ -150,6 +154,7 @@ export function createDemoWorkspace(): WorkspaceState {
       portraitStyle: "monogram",
       handle: "@mlind_pg",
     },
+    presenceRhythm: createDefaultPresenceRhythm("linkedin"),
     usageLogs: [],
     onboardingCompleted: true,
     preferredEngine: "nova",
@@ -254,6 +259,7 @@ export async function syncWorkspaceToCloud(
         pasted_writing: state.pastedWriting,
         observed_identity: state.observedIdentity,
         skeleton: state.skeleton,
+        presence_rhythm: state.presenceRhythm,
         onboarding_completed: state.onboardingCompleted,
         updated_at: new Date().toISOString(),
       },
@@ -283,6 +289,9 @@ export async function upsertDraftInCloud(
           kind: draft.kind,
           content: draft.content,
           status: draft.status,
+          scheduled_for: draft.scheduledFor ?? null,
+          published_url: draft.publishedUrl ?? "",
+          resonance_note: draft.resonanceNote ?? "",
           voice_drift: draft.voiceDrift ?? null,
           version_history: draft.versionHistory ?? [],
           updated_at: new Date().toISOString(),
@@ -298,6 +307,9 @@ export async function upsertDraftInCloud(
         kind: draft.kind,
         content: draft.content,
         status: draft.status,
+        scheduled_for: draft.scheduledFor ?? null,
+        published_url: draft.publishedUrl ?? "",
+        resonance_note: draft.resonanceNote ?? "",
         voice_drift: draft.voiceDrift ?? null,
         version_history: draft.versionHistory ?? [],
       })
@@ -521,6 +533,7 @@ export async function loadWorkspaceFromCloud(): Promise<Partial<WorkspaceState> 
       pastedWriting: p.pasted_writing ?? "",
       observedIdentity,
       skeleton,
+      presenceRhythm: p.presence_rhythm ?? createDefaultPresenceRhythm("linkedin"),
       onboardingCompleted: Boolean(p.onboarding_completed),
       signals: deriveSignalsFromProfile(observedIdentity, skeleton),
       recognitions: (recsRes.data ?? []).map(
@@ -543,6 +556,9 @@ export async function loadWorkspaceFromCloud(): Promise<Partial<WorkspaceState> 
           kind: d.kind,
           content: d.content,
           status: d.status,
+          scheduledFor: d.scheduled_for ?? undefined,
+          publishedUrl: d.published_url ?? undefined,
+          resonanceNote: d.resonance_note ?? undefined,
           voiceDrift: d.voice_drift ?? undefined,
           versionHistory: Array.isArray(d.version_history)
             ? d.version_history
