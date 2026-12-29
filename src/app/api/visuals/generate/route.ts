@@ -88,7 +88,49 @@ Return ONLY the JSON object.`,
       maxOutputTokens: 1000,
     });
 
-    const spec = extractJsonObject<PostVisualSpec>(text);
+    const rawSpec = extractJsonObject<Partial<PostVisualSpec>>(text);
+    const spec: PostVisualSpec = {
+      recommendedLayout: rawSpec.recommendedLayout ?? "contrast",
+      kicker: rawSpec.kicker || "FOUNDER NOTE",
+      headline: rawSpec.headline || title,
+      contrast: {
+        leftLabel: rawSpec.contrast?.leftLabel || "Conventional Approach",
+        leftPoints: rawSpec.contrast?.leftPoints?.length
+          ? rawSpec.contrast.leftPoints
+          : ["Heavy layers between you and the work"],
+        rightLabel: rawSpec.contrast?.rightLabel || "Ground Truth",
+        rightPoints: rawSpec.contrast?.rightPoints?.length
+          ? rawSpec.contrast.rightPoints
+          : ["Direct signal and verifiable proof"],
+      },
+      quote: {
+        text:
+          rawSpec.quote?.text ||
+          povStatement ||
+          content.split(/\n+/)[0]?.slice(0, 140) ||
+          title,
+        subtext: rawSpec.quote?.subtext || title,
+      },
+      flow: {
+        steps: rawSpec.flow?.steps?.length
+          ? rawSpec.flow.steps
+          : [
+              { number: "01", title: "Observe", detail: "Read the real system state." },
+              { number: "02", title: "Strip Noise", detail: "Cut performative layers." },
+              { number: "03", title: "Ship Proof", detail: "Let evidence carry the voice." },
+            ],
+      },
+      beforeAfter: {
+        beforeTitle: rawSpec.beforeAfter?.beforeTitle || "Before",
+        beforeBody:
+          rawSpec.beforeAfter?.beforeBody ||
+          "Hidden assumptions and noisy abstractions.",
+        afterTitle: rawSpec.beforeAfter?.afterTitle || "After",
+        afterBody:
+          rawSpec.beforeAfter?.afterBody ||
+          "Clear ground truth in minutes.",
+      },
+    };
     const inputTokens = usage?.inputTokens ?? 0;
     const outputTokens = usage?.outputTokens ?? 0;
     const estimatedCostUsd = estimateBedrockCostUsd(

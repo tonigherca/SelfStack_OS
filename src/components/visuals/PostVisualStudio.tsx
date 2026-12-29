@@ -39,8 +39,16 @@ export function PostVisualStudio({
   const H = aspect === "16:9" ? 675 : 1080;
   const initials = getInitials(displayName || "Founder");
 
-  const headlineLines = wrapSvgLines(spec.headline, aspect === "16:9" ? 38 : 30, 2);
-  const quoteLines = wrapSvgLines(spec.quote.text, aspect === "16:9" ? 34 : 26, 4);
+  const headlineLines = wrapSvgLines(
+    spec.headline || "Founder Note",
+    aspect === "16:9" ? 38 : 30,
+    2,
+  );
+  const quoteLines = wrapSvgLines(
+    spec.quote?.text || spec.headline || "",
+    aspect === "16:9" ? 34 : 26,
+    4,
+  );
 
   async function handleDownload() {
     if (!svgRef.current) return;
