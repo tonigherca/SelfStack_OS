@@ -8,14 +8,19 @@ import {
   getModelId,
 } from "@/core/ai/bedrock";
 import {
+  extractYouTubeVideoId,
+  fetchYouTubeVideoSignal,
+} from "@/core/extraction/media";
+import {
   enforceBedrockGuard,
   guardHeaders,
   recordServerBedrockSpend,
 } from "@/lib/server-guard";
 
 const TriageSchema = z.object({
-  rawText: z.string().min(8).max(5000),
+  rawText: z.string().max(12000).optional().default(""),
   sourceUrl: z.string().max(500).optional(),
+  imageDataUrl: z.string().max(5_500_000).optional(),
   mode: z.enum(["auto", "story", "work"]).default("auto"),
   buckets: z
     .array(
@@ -29,6 +34,17 @@ const TriageSchema = z.object({
     .default([]),
   foundationContext: z.record(z.string(), z.unknown()).default({}),
 });
+
+function parseBase64Image(
+  dataUrl: string,
+): { bytes: Uint8Array; mediaType: string } | null {
+  const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/i);
+  if (!match) return null;
+  const mediaType = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+  const bytes = Uint8Array.from(Buffer.from(match[2], "base64"));
+  if (bytes.byteLength === 0 || bytes.byteLength > 4_000_000) return null;
+  return { bytes, mediaType };
+}
 
 function isSafeWebhookUrl(raw?: string): string | null {
   if (!raw?.trim()) return null;
@@ -60,21 +76,50 @@ export async function POST(request: NextRequest) {
     const parsed = TriageSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Provide at least 8 characters of seed text or a bookmark note." },
+        { error: "Invalid seed payload." },
         { status: 400 },
       );
     }
 
-    const { rawText, sourceUrl, mode, buckets, foundationContext } = parsed.data;
-    const modelId = getModelId("fast");
-    const model = getLanguageModel("fast");
+    const { rawText, sourceUrl, imageDataUrl, mode, buckets, foundationContext } =
+      parsed.data;
 
-    const system = `You are SelfStack's Seedfeed Triage Router.
-Every incoming seed (bookmark, article, observation, note) splits into one of two stacks:
-1. "story" (StoryStack): Outward content potential — an opinion, tradeoff, contrarian angle, or proof worth turning into a public post.
-2. "work" (WorkStack): Inward skill, workflow, tool, or client-offering R&D — meant to be routed to one of the founder's Work Buckets for their off-SelfStack workspace/agents.
+    const imageParsed = imageDataUrl ? parseBase64Image(imageDataUrl) : null;
+
+    // Auto-extract YouTube video title + captions transcript if URL or rawText contains a YouTube link
+    const candidateVideoUrl =
+      (sourceUrl && extractYouTubeVideoId(sourceUrl) ? sourceUrl : null) ??
+      (extractYouTubeVideoId(rawText) ? rawText.trim() : null);
+
+    const videoSignal = candidateVideoUrl
+      ? await fetchYouTubeVideoSignal(candidateVideoUrl)
+      : null;
+
+    const effectiveText = rawText.trim();
+    if (!imageParsed && !videoSignal && effectiveText.length < 8) {
+      return NextResponse.json(
+        {
+          error:
+            "Provide at least 8 characters of text, paste/upload an image, or drop a YouTube video URL.",
+        },
+        { status: 400 },
+      );
+    }
+
+    // Use Nova Pro natively for multimodal image vision; Nova 2 Lite for text/video transcript triage
+    const tier = imageParsed ? "reasoning" : "fast";
+    const modelId = getModelId(tier);
+    const model = getLanguageModel(tier);
+
+    const system = `You are SelfStack's Multimodal Seedfeed Triage Router.
+Every incoming seed (text note, screenshot/diagram/carousel image, or YouTube video transcript) splits into one of two stacks:
+1. "story" (StoryStack): Outward content potential — an opinion, tradeoff, contrarian angle, visual proof, or lesson worth turning into a public post.
+2. "work" (WorkStack): Inward skill, workflow, tool, design pattern, or client-offering R&D — meant to be routed to one of the founder's Work Buckets for their off-SelfStack workspace/agents.
 
 ${mode !== "auto" ? `THE FOUNDER EXPLICITLY CHOSE: "${mode}". Honor "${mode}" as the destination.` : `Decide cleanly between "story" and "work" based on whether this is an outward narrative angle or an inward workflow/tool/skill reference.`}
+
+${imageParsed ? "AN IMAGE IS ATTACHED: Read all visible text (OCR), interpret charts/UI/diagrams/slides, and summarize the concrete substance in `extractedMediaNotes`." : ""}
+${videoSignal ? "A VIDEO TRANSCRIPT/METADATA IS ATTACHED: Distill the speaker's core insight and concrete techniques into `extractedMediaNotes`." : ""}
 
 FOUNDER FOUNDATION CONTEXT:
 ${JSON.stringify(foundationContext).slice(0, 1500)}
@@ -91,16 +136,51 @@ Return ONLY valid JSON:
   "bucketSlug": "<matching existing bucket slug if work, OR a new kebab-case slug if no bucket fits>",
   "suggestedNewBucket": null | { "slug": "<kebab-case>", "name": "<2-4 words>", "intent": "<1 sentence intent>" },
   "takeaway": "<1 crisp sentence capturing the core actionable insight>",
-  "whyItMatters": "<1 crisp sentence explaining why this matters for the chosen bucket or narrative>"
+  "whyItMatters": "<1 crisp sentence explaining why this matters for the chosen bucket or narrative>",
+  "extractedMediaNotes": "<2-4 crisp sentences summarizing what was read from the attached image or video; empty string if plain text only>"
 }`;
 
-    const { text, usage } = await generateText({
-      model,
-      system,
-      prompt: `SOURCE URL: ${sourceUrl || "None"}\nRAW SEED:\n${rawText}\n\nReturn ONLY the JSON object.`,
-      temperature: 0.2,
-      maxOutputTokens: 600,
-    });
+    const textPromptParts = [
+      `SOURCE URL: ${sourceUrl || videoSignal?.url || "None"}`,
+      videoSignal
+        ? `VIDEO METADATA: "${videoSignal.title}" by ${videoSignal.author} (${videoSignal.hasTranscript ? "Captions extracted" : "Description extracted"})\nVIDEO CONTENT:\n${videoSignal.transcript.slice(0, 5500)}`
+        : "",
+      effectiveText ? `FOUNDER NOTE / RAW SEED:\n${effectiveText}` : "",
+      "Return ONLY the JSON object.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    const { text, usage } = imageParsed
+      ? await generateText({
+          model,
+          system,
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "image",
+                  image: imageParsed.bytes,
+                  mediaType: imageParsed.mediaType,
+                },
+                {
+                  type: "text",
+                  text: textPromptParts,
+                },
+              ],
+            },
+          ],
+          temperature: 0.2,
+          maxOutputTokens: 850,
+        })
+      : await generateText({
+          model,
+          system,
+          prompt: textPromptParts,
+          temperature: 0.2,
+          maxOutputTokens: 750,
+        });
 
     const result = extractJsonObject<{
       destination: "story" | "work";
@@ -111,6 +191,7 @@ Return ONLY valid JSON:
       suggestedNewBucket?: { slug: string; name: string; intent: string } | null;
       takeaway: string;
       whyItMatters: string;
+      extractedMediaNotes?: string;
     }>(text);
 
     const destination = mode === "auto" ? result.destination : mode;
@@ -127,9 +208,10 @@ Return ONLY valid JSON:
             event: "selfstack.work_seed.created",
             bucket: result.bucketSlug,
             title: result.title,
-            sourceUrl: sourceUrl ?? "",
+            sourceUrl: sourceUrl ?? videoSignal?.url ?? "",
             takeaway: result.takeaway,
             whyItMatters: result.whyItMatters,
+            extractedMediaNotes: result.extractedMediaNotes ?? "",
             createdAt: new Date().toISOString(),
           }),
         }).catch(() => {});
@@ -138,12 +220,12 @@ Return ONLY valid JSON:
 
     const inputTokens = usage?.inputTokens ?? 0;
     const outputTokens = usage?.outputTokens ?? 0;
-
     const estimatedCostUsd = estimateBedrockCostUsd(
       modelId,
       inputTokens,
       outputTokens,
     );
+
     recordServerBedrockSpend({
       rateKey: guard.rateKey,
       ownerId: guard.user?.id,
@@ -159,11 +241,27 @@ Return ONLY valid JSON:
         triage: {
           ...result,
           destination,
+          mediaKind: imageParsed
+            ? "image"
+            : videoSignal
+              ? "youtube_video"
+              : "text",
+          videoMeta: videoSignal
+            ? {
+                title: videoSignal.title,
+                author: videoSignal.author,
+                hasTranscript: videoSignal.hasTranscript,
+              }
+            : undefined,
         },
         usage: {
           modelId,
-          tier: "fast",
-          operation: `seed_triage_${destination}`,
+          tier,
+          operation: imageParsed
+            ? `seed_triage_vision_${destination}`
+            : videoSignal
+              ? `seed_triage_video_${destination}`
+              : `seed_triage_${destination}`,
           inputTokens,
           outputTokens,
           estimatedCostUsd,

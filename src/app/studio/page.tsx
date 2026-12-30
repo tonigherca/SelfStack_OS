@@ -147,6 +147,8 @@ function StudioInner() {
   const [seedTab, setSeedTab] = useState<"single" | "batch">("single");
   const [seedText, setSeedText] = useState("");
   const [seedUrl, setSeedUrl] = useState("");
+  const [seedImageDataUrl, setSeedImageDataUrl] = useState<string | null>(null);
+  const [seedImageName, setSeedImageName] = useState<string | null>(null);
   const [batchText, setBatchText] = useState("");
   const [seedMode, setSeedMode] = useState<"auto" | "story" | "work">("auto");
   const [seedBusy, setSeedBusy] = useState(false);
@@ -513,9 +515,63 @@ function StudioInner() {
     setActiveSurface({ type: "signal", id: newCluster.id });
   }
 
+  async function handleSeedImageFile(file: File) {
+    if (!file.type.startsWith("image/")) {
+      setError("Please choose a PNG, JPEG, or WebP image.");
+      return;
+    }
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read image."));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Invalid image file."));
+          img.onload = () => {
+            const maxDim = 1400;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext("2d");
+            if (!ctx) return reject(new Error("Canvas unavailable."));
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", 0.85));
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      });
+      setSeedImageDataUrl(dataUrl);
+      setSeedImageName(file.name || "pasted-screenshot.jpg");
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not process image.");
+    }
+  }
+
+  async function handleSeedTranscriptFile(file: File) {
+    const raw = await file.text();
+    // Strip SRT/VTT sequence numbers and timestamps if it's a subtitle file
+    const cleaned = raw
+      .replace(/^WEBVTT.*$/gm, "")
+      .replace(/^\d+\s*$/gm, "")
+      .replace(/\d{2}:\d{2}:\d{2}[.,]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[.,]\d{3}.*$/gm, "")
+      .replace(/\n{2,}/g, "\n")
+      .trim()
+      .slice(0, 10000);
+    setSeedText((prev) => (prev ? `${prev}\n\n${cleaned}` : cleaned));
+  }
+
+  const isYouTubeSeedUrl = /(?:youtube\.com\/watch\?[^#\s]*v=|youtu\.be\/|youtube\.com\/shorts\/)/i.test(
+    `${seedUrl} ${seedText}`,
+  );
+
   async function handleSubmitSeed(e: React.FormEvent) {
     e.preventDefault();
-    if (!seedText.trim() || seedBusy) return;
+    if ((!seedText.trim() && !seedImageDataUrl && !isYouTubeSeedUrl) || seedBusy) {
+      return;
+    }
     setError(null);
     setSeedBusy(true);
     try {
@@ -526,6 +582,7 @@ function StudioInner() {
         body: JSON.stringify({
           rawText: seedText.trim(),
           sourceUrl: seedUrl.trim() || undefined,
+          imageDataUrl: seedImageDataUrl || undefined,
           mode: seedMode,
           buckets: (workspace.workBuckets ?? []).map((b) => ({
             slug: b.slug,
@@ -546,18 +603,26 @@ function StudioInner() {
       }
       recordUsage(json.usage);
       const t = json.triage;
+      const combinedRaw = [
+        seedText.trim(),
+        t.extractedMediaNotes ? `[Extracted from ${t.mediaKind === "image" ? "Image" : "Video"}]: ${t.extractedMediaNotes}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
 
       if (t.destination === "story") {
         const newSig: SignalCluster = {
           id: `sig-${Date.now()}`,
-          title: t.title || seedText.slice(0, 60),
+          title: t.title || seedText.slice(0, 60) || "Visual / Video Signal",
           pillar: t.pillar || "StoryStack Signal",
           relevance: "high",
           summary: t.summary || t.takeaway || "",
           rawItems: [
             {
-              source: seedUrl.trim() || "Seedfeed Drop",
-              excerpt: seedText.trim(),
+              source:
+                seedUrl.trim() ||
+                (seedImageName ? `Image: ${seedImageName}` : "Seedfeed Drop"),
+              excerpt: combinedRaw || t.takeaway || "",
             },
           ],
         };
@@ -573,10 +638,10 @@ function StudioInner() {
         const newSeed: WorkSeed = {
           id: `ws-${Date.now()}`,
           bucketSlug: targetSlug,
-          title: t.title || seedText.slice(0, 60),
+          title: t.title || seedText.slice(0, 60) || "Visual / Video Seed",
           sourceUrl: seedUrl.trim() || undefined,
-          rawText: seedText.trim(),
-          takeaway: t.takeaway || seedText.trim(),
+          rawText: combinedRaw || t.takeaway || "",
+          takeaway: t.takeaway || combinedRaw,
           whyItMatters: t.whyItMatters || "",
           status: "unread",
           createdAt: new Date().toISOString(),
@@ -621,6 +686,8 @@ function StudioInner() {
 
       setSeedText("");
       setSeedUrl("");
+      setSeedImageDataUrl(null);
+      setSeedImageName(null);
       setSeedDropOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not triage seed.");
@@ -2595,32 +2662,115 @@ function StudioInner() {
             </div>
 
             {seedTab === "single" ? (
-              <form onSubmit={handleSubmitSeed} className="space-y-4">
+              <form
+                onSubmit={handleSubmitSeed}
+                onPaste={(e) => {
+                  const items = Array.from(e.clipboardData?.items ?? []);
+                  const imgItem = items.find((i) => i.type.startsWith("image/"));
+                  if (imgItem) {
+                    const file = imgItem.getAsFile();
+                    if (file) {
+                      e.preventDefault();
+                      void handleSeedImageFile(file);
+                    }
+                  }
+                }}
+                className="space-y-4"
+              >
                 <div>
                   <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
-                    Bookmark / Note / Thought
+                    Bookmark / Note / Screenshot Paste (Cmd+V)
                   </label>
                   <textarea
-                    rows={4}
-                    required
+                    rows={3}
                     value={seedText}
                     onChange={(e) => setSeedText(e.target.value)}
-                    placeholder="Paste a bookmark summary, workflow tip, or raw founder observation..."
+                    placeholder="Paste text, Cmd+V a screenshot/diagram, or leave blank if dropping a YouTube URL or image below..."
                     className="mt-1.5 w-full border border-border-strong bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted/50 focus:border-accent focus:outline-none"
                   />
                 </div>
 
+                {/* Multimodal Attachment Bar: Image Vision + Transcript Upload */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 border border-border-strong bg-background px-2.5 py-1.5 uppercase tracking-[0.12em] text-foreground hover:border-accent">
+                      <Paperclip className="h-3 w-3 text-accent" />
+                      <span>Upload Screenshot / Image</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleSeedImageFile(f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 border border-border bg-background px-2.5 py-1.5 uppercase tracking-[0.12em] text-muted hover:border-accent hover:text-foreground">
+                      <span>+ .srt / .vtt / .md Transcript</span>
+                      <input
+                        type="file"
+                        accept=".srt,.vtt,.txt,.md"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleSeedTranscriptFile(f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {seedImageDataUrl && (
+                    <div className="flex items-center justify-between gap-3 border border-accent/40 bg-background/70 p-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={seedImageDataUrl}
+                          alt="Seed attachment preview"
+                          className="h-12 w-16 shrink-0 object-cover border border-border"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs text-foreground">
+                            {seedImageName || "Attached image"}
+                          </p>
+                          <p className="text-[10px] text-accent">
+                            Amazon Nova Pro Vision will OCR &amp; extract signal
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSeedImageDataUrl(null);
+                          setSeedImageName(null);
+                        }}
+                        className="p-1 text-muted hover:text-red-400"
+                        title="Remove image"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <div>
                   <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
-                    Source URL (optional)
+                    Source URL or YouTube Video Link (optional)
                   </label>
                   <input
                     type="text"
                     value={seedUrl}
                     onChange={(e) => setSeedUrl(e.target.value)}
-                    placeholder="https://x.com/..."
+                    placeholder="https://youtube.com/watch?v=... or https://x.com/..."
                     className="mt-1.5 w-full border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted/45 focus:border-accent focus:outline-none"
                   />
+                  {isYouTubeSeedUrl && (
+                    <p className="mt-1 text-[10px] text-accent">
+                      YouTube video detected — captions &amp; metadata will be extracted automatically.
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
@@ -2649,13 +2799,16 @@ function StudioInner() {
 
                   <button
                     type="submit"
-                    disabled={seedBusy || !seedText.trim()}
+                    disabled={
+                      seedBusy ||
+                      (!seedText.trim() && !seedImageDataUrl && !isYouTubeSeedUrl)
+                    }
                     className="inline-flex items-center gap-2 border border-foreground bg-foreground px-4 py-2 text-xs uppercase tracking-[0.16em] text-background hover:bg-transparent hover:text-foreground disabled:opacity-50"
                   >
                     {seedBusy ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Routing…
+                        Reading &amp; Routing…
                       </>
                     ) : (
                       <>
