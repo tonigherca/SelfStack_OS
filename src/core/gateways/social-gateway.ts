@@ -128,12 +128,12 @@ export async function fetchLinkedInSignalViaGateway(
     const [profile, posts] = await Promise.all([
       callTreg(
         "treg.linkedin.user.profile",
-        { linkedin_handle: handle, url: profileUrl },
+        { linkedin_handle: handle },
         creds.tregToken,
       ),
       callTreg(
         "treg.linkedin.user.posts",
-        { linkedin_handle: handle, url: profileUrl, limit: 8 },
+        { linkedin_handle: handle },
         creds.tregToken,
       ),
     ]);
@@ -264,8 +264,8 @@ export async function searchLinkedInRadarViaGateway(
 
   if (creds.tregToken) {
     const [postsData, peopleData] = await Promise.all([
-      callTreg("treg.linkedin.search.posts", { query, limit: 6 }, creds.tregToken, 9000),
-      callTreg("treg.linkedin.search.people", { query, limit: 6 }, creds.tregToken, 9000),
+      callTreg("treg.linkedin.search.posts", { q: query }, creds.tregToken, 10000),
+      callTreg("treg.people.search", { q: query }, creds.tregToken, 10000),
     ]);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
