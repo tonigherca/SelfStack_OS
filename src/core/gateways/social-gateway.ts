@@ -271,6 +271,8 @@ export async function searchLinkedInRadarViaGateway(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rawPostArr: any[] =
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (postsData as any)?.output?.posts ??
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (postsData as any)?.posts ??
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (postsData as any)?.data ??
@@ -295,6 +297,8 @@ export async function searchLinkedInRadarViaGateway(
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rawPeopleArr: any[] =
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (peopleData as any)?.output?.people ??
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (peopleData as any)?.people ??
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
