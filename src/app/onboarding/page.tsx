@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Check,
   Loader2,
+  Paperclip,
   Sparkles,
   X,
 } from "lucide-react";
@@ -662,7 +663,25 @@ export default function OnboardingPage() {
                   )}
                 </button>
 
-                <div className="flex items-center gap-4 text-[11px] text-muted">
+                <div className="flex flex-wrap items-center gap-4 text-[11px] text-muted">
+                  <label className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground">
+                    <Paperclip className="h-3 w-3 text-accent" />
+                    <span>Attach .md</span>
+                    <input
+                      type="file"
+                      accept=".md,.txt,.markdown"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          setSingleInput(String(reader.result ?? "").slice(0, 7500));
+                        };
+                        reader.readAsText(file);
+                      }}
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={handleLoadSampleFounder}

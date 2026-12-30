@@ -40,6 +40,21 @@ export interface WorkspaceState {
   workSeeds: WorkSeed[];
   visualIdentity: VisualIdentity;
   presenceRhythm: PresenceRhythm;
+  peerWatchlist?: Array<{
+    id: string;
+    name: string;
+    handle: string;
+    platform: string;
+    url: string;
+    note?: string;
+  }>;
+  archiveVoiceBaseline?: {
+    postCountEstimate: number;
+    voiceBaselineSummary: string;
+    signaturePatterns: string[];
+    recurringThemes: string[];
+    strongestProofSnippet: string;
+  };
   usageLogs: UsageEntry[];
   onboardingCompleted: boolean;
   preferredEngine: "nova" | "claude";
@@ -129,6 +144,7 @@ export function createEmptyWorkspace(): WorkspaceState {
       handle: "",
     },
     presenceRhythm: createDefaultPresenceRhythm("linkedin"),
+    peerWatchlist: [],
     usageLogs: [],
     onboardingCompleted: false,
     preferredEngine: "nova",
@@ -155,6 +171,16 @@ export function createDemoWorkspace(): WorkspaceState {
       handle: "@mlind_pg",
     },
     presenceRhythm: createDefaultPresenceRhythm("linkedin"),
+    peerWatchlist: [
+      {
+        id: "pw-1",
+        name: "Julia Evans",
+        handle: "@b0rk.jvns.ca",
+        platform: "Bluesky",
+        url: "https://bsky.app/profile/b0rk.jvns.ca",
+        note: "Clear systems internals explanations",
+      },
+    ],
     usageLogs: [],
     onboardingCompleted: true,
     preferredEngine: "nova",

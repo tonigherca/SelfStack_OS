@@ -28,14 +28,20 @@ import {
   Inbox,
   Image as ImageIcon,
   CalendarClock,
+  Radar,
+  Paperclip,
+  Archive,
+  Shuffle,
 } from "lucide-react";
 import { exportFoundationMarkdown } from "@/core/export/markdown";
 import {
   computeNextReleaseSlot,
   createDefaultPresenceRhythm,
+  getCurrentIsoWeekKey,
 } from "@/core/cadence/platforms";
 import { WorkStackSurface } from "@/components/studio/WorkStackSurface";
 import { ReleaseQueueSurface } from "@/components/studio/ReleaseQueueSurface";
+import { EngagementRadarSurface } from "@/components/studio/EngagementRadarSurface";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { FounderIdentityCard } from "@/components/visuals/FounderIdentityCard";
 import { PostVisualStudio } from "@/components/visuals/PostVisualStudio";
@@ -73,7 +79,8 @@ type ActiveSurface =
   | { type: "draft"; id: string }
   | { type: "foundation" }
   | { type: "workstack"; slug: string }
-  | { type: "queue" };
+  | { type: "queue" }
+  | { type: "radar" };
 
 interface ConductorMessage {
   id: string;
@@ -124,6 +131,11 @@ function StudioInner() {
   const [visualBusy, setVisualBusy] = useState(false);
   const [activeVisualSpec, setActiveVisualSpec] =
     useState<PostVisualSpec | null>(null);
+  const [attachedMdName, setAttachedMdName] = useState<string | null>(null);
+  const [attachedMdText, setAttachedMdText] = useState<string>("");
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveInput, setArchiveInput] = useState("");
+  const [archiveBusy, setArchiveBusy] = useState(false);
 
   // Seedfeed Drop & New Work Bucket state
   const [seedDropOpen, setSeedDropOpen] = useState(false);
@@ -285,7 +297,9 @@ function StudioInner() {
           ? "WorkStack"
           : activeSurface.type === "queue"
             ? "Cadence"
-            : "Reflection";
+            : activeSurface.type === "radar"
+              ? "Radar"
+              : "Reflection";
 
   const totalCostUsd = useMemo(
     () => workspace.usageLogs.reduce((sum, u) => sum + u.estimatedCostUsd, 0),
@@ -647,6 +661,7 @@ function StudioInner() {
     setDriftBusy(true);
     try {
       const voiceAnchor = [
+        workspace.archiveVoiceBaseline?.voiceBaselineSummary,
         workspace.skeleton.voiceDraft.povStatement,
         workspace.skeleton.voiceDraft.positioningDraft,
         workspace.observedIdentity?.observed_identity.voice_profile.tone,
@@ -871,14 +886,111 @@ function StudioInner() {
     }
   }
 
+  async function handleImportArchive(e: React.FormEvent) {
+    e.preventDefault();
+    if (!archiveInput.trim() || archiveBusy) return;
+    setError(null);
+    setArchiveBusy(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/archive/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({ rawArchive: archiveInput.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Archive import failed.");
+        return;
+      }
+      recordUsage(json.usage);
+      const a = json.archive;
+      const newRec: Recognition = {
+        id: `rec-arch-${Date.now()}`,
+        area: "identity",
+        statement: a.recognitionStatement || a.voiceBaselineSummary,
+        status: "provisional",
+        createdAt: new Date().toISOString(),
+      };
+      setWorkspace((prev) => {
+        const next: WorkspaceState = {
+          ...prev,
+          archiveVoiceBaseline: {
+            postCountEstimate: a.postCountEstimate ?? 0,
+            voiceBaselineSummary: a.voiceBaselineSummary ?? "",
+            signaturePatterns: a.signaturePatterns ?? [],
+            recurringThemes: a.recurringThemes ?? [],
+            strongestProofSnippet: a.strongestProofSnippet ?? "",
+          },
+          recognitions: [newRec, ...prev.recognitions],
+        };
+        void syncWorkspaceToCloud(next);
+        return next;
+      });
+      setArchiveInput("");
+      setArchiveOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Archive import failed.");
+    } finally {
+      setArchiveBusy(false);
+    }
+  }
+
+  function handleCycleThread() {
+    const candidates: ActiveSurface[] = [
+      ...studioDrafts.map((d) => ({ type: "draft" as const, id: d.id })),
+      ...workspace.signals.map((s) => ({ type: "signal" as const, id: s.id })),
+    ];
+    if (candidates.length <= 1) return;
+    const currentIdx = candidates.findIndex(
+      (c) =>
+        c.type === activeSurface.type &&
+        "id" in c &&
+        "id" in activeSurface &&
+        c.id === activeSurface.id,
+    );
+    const next = candidates[(currentIdx + 1) % candidates.length];
+    setActiveSurface(next);
+  }
+
+  function incrementWeeklyPresence(field: "comments" | "connections") {
+    const currentWeek = getCurrentIsoWeekKey();
+    const r = activeRhythm;
+    const isSameWeek = r.weeklyLog.weekKey === currentWeek;
+    setWorkspace((prev) => {
+      const updated = {
+        ...prev,
+        presenceRhythm: {
+          ...r,
+          weeklyLog: {
+            weekKey: currentWeek,
+            comments:
+              (isSameWeek ? r.weeklyLog.comments : 0) +
+              (field === "comments" ? 1 : 0),
+            connections:
+              (isSameWeek ? r.weeklyLog.connections : 0) +
+              (field === "connections" ? 1 : 0),
+          },
+        },
+      };
+      void syncWorkspaceToCloud(updated);
+      return updated;
+    });
+  }
+
   async function handleSendConductor(
     customPrompt?: string,
     intent: "normal" | "unblock" = "normal",
   ) {
-    const text = (customPrompt ?? chatInput).trim();
+    const raw = (customPrompt ?? chatInput).trim();
+    const text = attachedMdText
+      ? `${raw || `Review the attached document (${attachedMdName}).`}\n\n[ATTACHED MARKDOWN: ${attachedMdName}]\n${attachedMdText.slice(0, 3200)}`
+      : raw;
     if (!text || conductorBusy) return;
     setError(null);
     if (!customPrompt) setChatInput("");
+    setAttachedMdName(null);
+    setAttachedMdText("");
 
     const userMsg: ConductorMessage = {
       id: `m-${Date.now()}`,
@@ -917,7 +1029,9 @@ function StudioInner() {
             content: m.content,
           })),
           activeSurface:
-            activeSurface.type === "workstack" || activeSurface.type === "queue"
+            activeSurface.type === "workstack" ||
+            activeSurface.type === "queue" ||
+            activeSurface.type === "radar"
               ? "foundation"
               : activeSurface.type,
           surfacePayload:
@@ -1393,6 +1507,18 @@ function StudioInner() {
                   </span>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveSurface({ type: "radar" })}
+                className={`mt-1 flex w-full items-center gap-2.5 px-2 py-2 text-left text-xs transition-colors ${
+                  activeSurface.type === "radar"
+                    ? "bg-surface-elevated text-foreground border-l-2 border-accent"
+                    : "text-muted hover:bg-surface-elevated/50 hover:text-foreground"
+                }`}
+              >
+                <Radar className="h-3.5 w-3.5 shrink-0" />
+                {!leftCollapsed && <span>Engagement Radar</span>}
+              </button>
             </div>
 
             {/* PUBLISHED */}
@@ -1856,6 +1982,42 @@ function StudioInner() {
             </div>
           )}
 
+          {/* SURFACE 6: ENGAGEMENT RADAR */}
+          {activeSurface.type === "radar" && (
+            <EngagementRadarSurface
+              defaultTopics={
+                workspace.observedIdentity?.observed_identity.expertise_map
+                  .core ?? ["postgres", "developer tools"]
+              }
+              povStatement={workspace.skeleton.voiceDraft.povStatement}
+              audience={
+                workspace.skeleton.direction.audiences[0]?.role ||
+                "Solo technical founders"
+              }
+              watchlist={workspace.peerWatchlist ?? []}
+              onLogComment={() => incrementWeeklyPresence("comments")}
+              onLogConnection={() => incrementWeeklyPresence("connections")}
+              onAddWatchlist={(peer) =>
+                setWorkspace((prev) => ({
+                  ...prev,
+                  peerWatchlist: [
+                    { ...peer, id: `pw-${Date.now()}` },
+                    ...(prev.peerWatchlist ?? []),
+                  ],
+                }))
+              }
+              onRemoveWatchlist={(id) =>
+                setWorkspace((prev) => ({
+                  ...prev,
+                  peerWatchlist: (prev.peerWatchlist ?? []).filter(
+                    (w) => w.id !== id,
+                  ),
+                }))
+              }
+              onRecordUsage={recordUsage}
+            />
+          )}
+
           {/* SURFACE 5: RELEASE QUEUE & PRESENCE RHYTHM */}
           {activeSurface.type === "queue" && (
             <ReleaseQueueSurface
@@ -1913,6 +2075,14 @@ function StudioInner() {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    onClick={() => setArchiveOpen((o) => !o)}
+                    className="inline-flex items-center gap-1.5 border border-border px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-muted hover:border-accent hover:text-foreground"
+                  >
+                    <Archive className="h-3.5 w-3.5 text-accent" />
+                    Import Past Posts
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleExportFoundationMd}
                     className="inline-flex items-center gap-1.5 border border-border px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-muted hover:border-border-strong hover:text-foreground"
                   >
@@ -1929,6 +2099,96 @@ function StudioInner() {
                   </button>
                 </div>
               </div>
+
+              {/* Pre-SelfStack Archive Importer */}
+              {archiveOpen && (
+                <form
+                  onSubmit={handleImportArchive}
+                  className="space-y-3 border border-accent/40 bg-surface p-5"
+                >
+                  <div className="flex items-center justify-between">
+                    <p className="text-[10px] uppercase tracking-[0.2em] text-accent">
+                      Import Pre-SelfStack Published Archive
+                    </p>
+                    <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] uppercase tracking-[0.14em] text-muted hover:text-foreground">
+                      <Paperclip className="h-3 w-3 text-accent" />
+                      Upload .md / .txt
+                      <input
+                        type="file"
+                        accept=".md,.txt,.csv"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          const r = new FileReader();
+                          r.onload = () =>
+                            setArchiveInput(String(r.result ?? "").slice(0, 20000));
+                          r.readAsText(f);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <p className="text-xs text-muted">
+                    Paste or upload 5–40 posts you already published before
+                    SelfStack. We&apos;ll extract your true Voice Baseline so
+                    Voice Drift and the Conductor anchor to your real history.
+                  </p>
+                  <textarea
+                    rows={5}
+                    required
+                    value={archiveInput}
+                    onChange={(e) => setArchiveInput(e.target.value)}
+                    placeholder="Paste past LinkedIn posts, essays, or threads separated by blank lines..."
+                    className="w-full border border-border-strong bg-background p-3 text-xs leading-relaxed focus:border-accent focus:outline-none"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setArchiveOpen(false)}
+                      className="px-3 py-1.5 text-xs text-muted hover:text-foreground"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={archiveBusy}
+                      className="inline-flex items-center gap-1.5 border border-foreground bg-foreground px-4 py-1.5 text-[11px] uppercase tracking-[0.14em] text-background hover:bg-transparent hover:text-foreground disabled:opacity-50"
+                    >
+                      {archiveBusy ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      Analyze Archive
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {workspace.archiveVoiceBaseline && (
+                <section className="space-y-2 border border-accent/40 bg-surface-elevated p-5">
+                  <span className="text-[10px] uppercase tracking-[0.18em] text-accent">
+                    Imported Voice Baseline (
+                    {workspace.archiveVoiceBaseline.postCountEstimate || "Archive"}{" "}
+                    posts)
+                  </span>
+                  <p className="text-xs leading-relaxed text-foreground">
+                    {workspace.archiveVoiceBaseline.voiceBaselineSummary}
+                  </p>
+                  {workspace.archiveVoiceBaseline.recurringThemes.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {workspace.archiveVoiceBaseline.recurringThemes.map((t) => (
+                        <span
+                          key={t}
+                          className="border border-border px-2 py-0.5 text-[10px] text-muted"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
 
               {/* Trajectory */}
               <section className="space-y-2 border border-border bg-surface/60 p-5">
@@ -2146,8 +2406,17 @@ function StudioInner() {
             <div ref={chatEndRef} />
           </div>
 
-          {/* Quick Context Prompts */}
+          {/* Quick Context Prompts + "Not Feeling This Thread" Escape Hatch */}
           <div className="flex flex-wrap gap-1.5 border-t border-border px-4 pt-3">
+            <button
+              type="button"
+              onClick={handleCycleThread}
+              className="inline-flex items-center gap-1 border border-accent/50 bg-accent/10 px-2.5 py-1 text-[10px] text-accent hover:bg-accent hover:text-background"
+              title="Not feeling this thread today? Switch to the next draft or signal"
+            >
+              <Shuffle className="h-2.5 w-2.5" />
+              Not this thread →
+            </button>
             {(activeSurface.type === "draft"
               ? [
                   "Cut anything that sounds performative",
@@ -2175,6 +2444,23 @@ function StudioInner() {
             ))}
           </div>
 
+          {/* Attached .md chip */}
+          {attachedMdName && (
+            <div className="mx-4 mt-2 flex items-center justify-between border border-accent/40 bg-background px-2.5 py-1 text-[10px] text-accent">
+              <span className="truncate">Attached: {attachedMdName}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAttachedMdName(null);
+                  setAttachedMdText("");
+                }}
+                className="text-muted hover:text-foreground"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {/* Composer */}
           <form
             onSubmit={(e) => {
@@ -2183,6 +2469,27 @@ function StudioInner() {
             }}
             className="flex items-center gap-2 p-4"
           >
+            <label
+              title="Attach a .md or .txt note"
+              className="cursor-pointer border border-border-strong p-2.5 text-muted hover:border-accent hover:text-foreground"
+            >
+              <Paperclip className="h-3.5 w-3.5" />
+              <input
+                type="file"
+                accept=".md,.txt,.markdown"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    setAttachedMdName(file.name);
+                    setAttachedMdText(String(reader.result ?? ""));
+                  };
+                  reader.readAsText(file);
+                }}
+              />
+            </label>
             <input
               type="text"
               value={chatInput}
@@ -2192,7 +2499,7 @@ function StudioInner() {
             />
             <button
               type="submit"
-              disabled={conductorBusy || !chatInput.trim()}
+              disabled={conductorBusy || (!chatInput.trim() && !attachedMdText)}
               className="border border-foreground bg-foreground p-2.5 text-background hover:bg-transparent hover:text-foreground disabled:opacity-40"
               aria-label="Send message"
             >
