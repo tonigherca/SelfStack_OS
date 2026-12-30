@@ -76,9 +76,13 @@ export async function POST(request: NextRequest) {
     const fastModelId = getModelId("fast");
     const { text, usage: llmUsage } = await generateText({
       model: getLanguageModel("fast"),
-      system: `You are SelfStack's Voice Drift Detector.
+      system: `You are SelfStack's Voice Drift Detector (anti-slop stylometric editor).
 Compare a founder's draft against their authentic voice anchor and rejected identity.
-Identify specific sentences/passages that sound like generic LinkedIn slop, performative hype, engagement bait, or AI clichés.
+Identify specific sentences/passages that sound like generic LinkedIn slop, performative hype, engagement bait, or known LLM tells:
+- Hollow AI buzzwords ("delve", "tapestry", "game-changer", "unleash", "unlock", "in today's fast-paced world", "leverage")
+- Overused formulaic contrast spam ("It's not just X — it's Y", "Not because of A, but because of B" repeated mechanically)
+- Engagement-bait closers ("Agree?", "Thoughts?", "Drop a comment below!", "Here's what I learned:")
+- Fake humility or inflated corporate-bro cadence
 Be surgical and honest. If the draft sounds genuinely like the founder, score it high and flag nothing.`,
       prompt: `FOUNDER VOICE ANCHOR:
 ${voiceAnchor}

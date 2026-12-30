@@ -83,6 +83,7 @@ export function EngagementRadarSurface({
   const [error, setError] = useState<string | null>(null);
   const [discussions, setDiscussions] = useState<RadarDiscussion[]>([]);
   const [peers, setPeers] = useState<RadarPeer[]>([]);
+  const [gatewayProvider, setGatewayProvider] = useState<string | null>(null);
   const [linkedinLinks, setLinkedinLinks] = useState<LinkedInSmartLink[]>(() =>
     (defaultTopics.length ? defaultTopics.slice(0, 3) : ["postgres", "developer tools"]).map(
       (topic) => ({
@@ -124,6 +125,7 @@ export function EngagementRadarSurface({
       onRecordUsage(json.usage);
       setDiscussions(json.discussionsToReply ?? []);
       setPeers(json.peersToConnect ?? []);
+      setGatewayProvider(json.gatewayProviderUsed ?? null);
       if (Array.isArray(json.linkedinSmartLinks)) {
         setLinkedinLinks(json.linkedinSmartLinks);
       }
@@ -139,6 +141,7 @@ export function EngagementRadarSurface({
       <div className="border-b border-border pb-4">
         <span className="text-[10px] uppercase tracking-[0.22em] text-accent">
           Engagement Radar · Zero-Doomscroll Presence
+          {gatewayProvider ? ` · LinkedIn live via ${gatewayProvider}` : ""}
         </span>
         <h1 className="font-editorial mt-1.5 text-2xl font-light sm:text-3xl">
           Conversations worth your voice today.

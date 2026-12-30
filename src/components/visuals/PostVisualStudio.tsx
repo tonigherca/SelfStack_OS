@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Download, X } from "lucide-react";
+import { Download, Loader2, Sparkles, Wand2, X } from "lucide-react";
 import type { PostVisualSpec, VisualIdentity } from "@/core/domain/types";
 import {
   downloadSvgAsPng,
@@ -9,29 +9,62 @@ import {
   VISUAL_PALETTES,
   wrapSvgLines,
 } from "@/core/visuals/palettes";
+import { getAuthHeaders } from "@/lib/backend-client";
+
+interface VisualConcept {
+  title: string;
+  visualType: string;
+  whyItFits: string;
+  prompt: string;
+}
 
 interface PostVisualStudioProps {
   spec: PostVisualSpec;
   displayName: string;
   visualIdentity: VisualIdentity;
+  draftTitle?: string;
+  draftContent?: string;
+  povStatement?: string;
+  onRecordUsage?: (usage?: {
+    modelId: string;
+    tier: string;
+    operation: string;
+    inputTokens: number;
+    outputTokens: number;
+    estimatedCostUsd: number;
+  }) => void;
   onClose: () => void;
 }
 
-type LayoutKey = "contrast" | "quote" | "flow" | "before_after";
+type LayoutKey = "contrast" | "quote" | "flow" | "before_after" | "custom";
 type AspectKey = "16:9" | "1:1";
 
 export function PostVisualStudio({
   spec,
   displayName,
   visualIdentity,
+  draftTitle,
+  draftContent,
+  povStatement,
+  onRecordUsage,
   onClose,
 }: PostVisualStudioProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const customContainerRef = useRef<HTMLDivElement | null>(null);
   const [layout, setLayout] = useState<LayoutKey>(
     spec.recommendedLayout ?? "contrast",
   );
   const [aspect, setAspect] = useState<AspectKey>("16:9");
   const [downloading, setDownloading] = useState(false);
+
+  // Deep Custom Art Direction state
+  const [concepts, setConcepts] = useState<VisualConcept[]>([]);
+  const [conceptsLoading, setConceptsLoading] = useState(false);
+  const [artPrompt, setArtPrompt] = useState("");
+  const [customSvg, setCustomSvg] = useState<string | null>(null);
+  const [customLoading, setCustomLoading] = useState(false);
+  const [refineInput, setRefineInput] = useState("");
+  const [customError, setCustomError] = useState<string | null>(null);
 
   const palette =
     VISUAL_PALETTES[visualIdentity.mood] ?? VISUAL_PALETTES.warm_paper;
@@ -50,12 +83,90 @@ export function PostVisualStudio({
     4,
   );
 
+  async function handleProposeConcepts() {
+    if (!draftContent || draftContent.trim().length < 20) {
+      setCustomError("Write at least a short draft first so the Art Director can read it.");
+      return;
+    }
+    setCustomError(null);
+    setConceptsLoading(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/visuals/custom", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({
+          action: "concepts",
+          title: draftTitle || spec.headline,
+          content: draftContent,
+          povStatement,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setCustomError(json.error || "Could not propose concepts.");
+        return;
+      }
+      onRecordUsage?.(json.usage);
+      setConcepts(json.concepts ?? []);
+    } catch (err) {
+      setCustomError(err instanceof Error ? err.message : "Network error.");
+    } finally {
+      setConceptsLoading(false);
+    }
+  }
+
+  async function handleRenderCustom(overridePrompt?: string, isRefinement = false) {
+    if (!draftContent || draftContent.trim().length < 20) {
+      setCustomError("Draft needs at least 20 characters.");
+      return;
+    }
+    setCustomError(null);
+    setCustomLoading(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/visuals/custom", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({
+          action: "render",
+          title: draftTitle || spec.headline,
+          content: draftContent,
+          povStatement,
+          mood: visualIdentity.mood,
+          aspect,
+          displayName,
+          handle: visualIdentity.handle || "@founder",
+          artDirection: overridePrompt ?? artPrompt,
+          previousSvg: isRefinement ? customSvg ?? undefined : undefined,
+          refinement: isRefinement ? refineInput.trim() : undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setCustomError(json.error || "Custom visual generation failed.");
+        return;
+      }
+      onRecordUsage?.(json.usage);
+      setCustomSvg(json.svg);
+      if (isRefinement) setRefineInput("");
+    } catch (err) {
+      setCustomError(err instanceof Error ? err.message : "Network error.");
+    } finally {
+      setCustomLoading(false);
+    }
+  }
+
   async function handleDownload() {
-    if (!svgRef.current) return;
+    const targetSvg =
+      layout === "custom"
+        ? (customContainerRef.current?.querySelector("svg") as SVGSVGElement | null)
+        : svgRef.current;
+    if (!targetSvg) return;
     setDownloading(true);
     try {
       await downloadSvgAsPng(
-        svgRef.current,
+        targetSvg,
         `selfstack-${layout}-${aspect.replace(":", "x")}.png`,
         W,
         H,
@@ -94,6 +205,7 @@ export function PostVisualStudio({
               ["quote", "Pull-Quote"],
               ["flow", "3-Step Flow"],
               ["before_after", "Before → After"],
+              ["custom", "Custom Art Direction"],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -130,9 +242,9 @@ export function PostVisualStudio({
           </div>
           <button
             type="button"
-            disabled={downloading}
+            disabled={downloading || (layout === "custom" && !customSvg)}
             onClick={handleDownload}
-            className="inline-flex items-center gap-1.5 border border-foreground bg-foreground px-3 py-1.5 text-[10px] uppercase tracking-[0.14em] text-background hover:bg-transparent hover:text-foreground"
+            className="inline-flex items-center gap-1.5 border border-foreground bg-foreground px-3 py-1.5 text-[10px] uppercase tracking-[0.14em] text-background hover:bg-transparent hover:text-foreground disabled:opacity-40"
           >
             <Download className="h-3.5 w-3.5" />
             {downloading ? "Exporting…" : "Download PNG"}
@@ -140,7 +252,124 @@ export function PostVisualStudio({
         </div>
       </div>
 
-      {/* Crisp Vector SVG Preview */}
+      {/* DEEP CUSTOM ART DIRECTION MODE */}
+      {layout === "custom" && (
+        <div className="space-y-4 border border-border bg-background/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.18em] text-accent">
+                Deep Post Art Direction · Bespoke Editorial SVG
+              </p>
+              <p className="text-[11px] text-muted">
+                Let Nova Pro read your post deeply and propose 3 bespoke diagram
+                concepts, or write your own visual direction.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={conceptsLoading}
+              onClick={handleProposeConcepts}
+              className="inline-flex items-center gap-1.5 border border-border-strong px-3 py-1.5 text-[10px] uppercase tracking-[0.14em] text-foreground hover:border-accent hover:text-accent disabled:opacity-50"
+            >
+              {conceptsLoading ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Sparkles className="h-3 w-3 text-accent" />
+              )}
+              {conceptsLoading ? "Reading Post…" : "Propose 3 Visual Angles"}
+            </button>
+          </div>
+
+          {concepts.length > 0 && (
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              {concepts.map((c, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={customLoading}
+                  onClick={() => {
+                    setArtPrompt(c.prompt);
+                    handleRenderCustom(c.prompt, false);
+                  }}
+                  className="flex flex-col justify-between border border-border bg-surface p-3 text-left transition-colors hover:border-accent"
+                >
+                  <div className="space-y-1">
+                    <span className="text-[9px] uppercase tracking-[0.16em] text-accent">
+                      {c.visualType}
+                    </span>
+                    <p className="text-xs font-medium text-foreground">
+                      {c.title}
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-muted">
+                      {c.whyItFits}
+                    </p>
+                  </div>
+                  <span className="mt-2.5 text-[10px] uppercase tracking-[0.14em] text-accent">
+                    Render this angle →
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={artPrompt}
+              onChange={(e) => setArtPrompt(e.target.value)}
+              placeholder="e.g. 2x2 matrix comparing quiet compounding vs loud performative growth..."
+              className="min-w-0 flex-1 border border-border-strong bg-background px-3 py-2 text-xs text-foreground focus:border-accent focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={customLoading}
+              onClick={() => handleRenderCustom(undefined, false)}
+              className="inline-flex items-center gap-1.5 border border-accent bg-accent px-3.5 py-2 text-[10px] uppercase tracking-[0.14em] text-background hover:opacity-90 disabled:opacity-50"
+            >
+              {customLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5" />
+              )}
+              {customLoading ? "Composing…" : "Generate Visual"}
+            </button>
+          </div>
+
+          {customError && (
+            <p className="text-xs text-red-400">{customError}</p>
+          )}
+
+          {customSvg && (
+            <div className="space-y-3">
+              <div
+                ref={customContainerRef}
+                className="overflow-hidden border border-border shadow-sm [&_svg]:block [&_svg]:h-auto [&_svg]:w-full"
+                dangerouslySetInnerHTML={{ __html: customSvg }}
+              />
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={refineInput}
+                  onChange={(e) => setRefineInput(e.target.value)}
+                  placeholder="Refine this visual (e.g. make it sparser, bigger headline, add arrows)..."
+                  className="min-w-0 flex-1 border border-border bg-surface px-3 py-1.5 text-xs text-foreground focus:border-accent focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={customLoading || !refineInput.trim()}
+                  onClick={() => handleRenderCustom(undefined, true)}
+                  className="border border-border-strong px-3 py-1.5 text-[10px] uppercase tracking-[0.14em] text-foreground hover:border-accent hover:text-accent disabled:opacity-40"
+                >
+                  Refine →
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Crisp Vector SVG Preview (4 Fast Layouts) */}
+      {layout !== "custom" && (
       <div className="overflow-hidden border border-border shadow-sm">
         <svg
           ref={svgRef}
@@ -465,6 +694,7 @@ export function PostVisualStudio({
           </text>
         </svg>
       </div>
+      )}
     </div>
   );
 }

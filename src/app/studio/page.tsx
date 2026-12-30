@@ -1894,6 +1894,12 @@ function StudioInner() {
                 <PostVisualStudio
                   spec={activeVisualSpec}
                   displayName={workspace.displayName}
+                  draftTitle={activeDraft?.title}
+                  draftContent={activeDraft?.content}
+                  povStatement={workspace.skeleton.voiceDraft.povStatement}
+                  onRecordUsage={(u) => {
+                    if (u) recordUsage(u);
+                  }}
                   visualIdentity={
                     workspace.visualIdentity ?? {
                       mood: "warm_paper",

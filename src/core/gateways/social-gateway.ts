@@ -401,12 +401,18 @@ export async function searchLinkedInRadarViaGateway(
       const name = String(u?.name ?? u?.full_name ?? "").trim();
       const url = String(u?.url ?? u?.linkedin_url ?? u?.profile_url ?? "");
       if (!name || !url) continue;
+      const rawBio = String(u?.headline ?? u?.summary ?? "")
+        .replace(/^#+\s*about\s*/i, "")
+        .replace(/\s+/g, " ")
+        .trim();
       peers.push({
         platform: "LinkedIn",
         name,
-        handle: String(u?.headline ?? "LinkedIn").slice(0, 48),
+        handle: String(u?.headline ?? "LinkedIn")
+          .replace(/^#+\s*about\s*/i, "")
+          .slice(0, 48),
         url,
-        bio: String(u?.headline ?? u?.summary ?? "").slice(0, 150),
+        bio: rawBio.slice(0, 150),
       });
     }
 

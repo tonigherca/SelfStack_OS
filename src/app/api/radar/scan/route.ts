@@ -195,6 +195,7 @@ Given LIVE public discussions and builders fetched from Hacker News, Bluesky, an
 RULES:
 - NEVER suggest generic comments like "Great post!" or "Totally agree!".
 - Every "suggestedAngle" must be a 1-sentence substantive technical/contrarian angle the founder can reply with in 60 seconds.
+- For "peersToConnect", ALWAYS prefer real human founders, engineers, and writers over generic tool directories, company aggregator accounts, or promotional bots.
 - Preserve exact URLs from the input candidates.
 
 Return ONLY valid JSON:
