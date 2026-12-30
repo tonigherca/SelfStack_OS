@@ -611,9 +611,9 @@ export default function OnboardingPage() {
                 Hand me one trace of your work.
               </h1>
               <p className="text-xs leading-relaxed text-muted sm:text-sm">
-                A GitHub, Bluesky, Reddit, or Hacker News profile, your personal
-                site, or a couple of posts you&apos;ve written on X / LinkedIn.
-                Just one trace — and I&apos;ll tell you what I see underneath it.
+                A LinkedIn or X profile URL, GitHub, Bluesky, Reddit, Hacker
+                News, your site, or a `.md` note. Just one trace — and I&apos;ll
+                tell you what I see underneath it.
               </p>
             </div>
 
@@ -640,7 +640,7 @@ export default function OnboardingPage() {
                     void handleReadSingleTrace();
                   }
                 }}
-                placeholder="e.g. dhh · @jay.bsky.social · u/username · hn:pg · https://yoursite.dev · or paste X/LinkedIn posts"
+                placeholder="e.g. linkedin.com/in/yourname · x.com/handle · dhh · @jay.bsky.social · hn:pg"
                 className="w-full resize-none border-b border-border-strong bg-transparent py-3 text-sm leading-relaxed text-foreground placeholder:text-muted/45 focus:border-accent focus:outline-none"
               />
 

@@ -35,7 +35,14 @@ export function getBackendClient() {
  * (in token mode on deployed Amplify URLs, the session token lives in the SDK client).
  */
 export async function getAuthHeaders(): Promise<Record<string, string>> {
-  if (!hasBackendConfig()) return {};
+  const headers: Record<string, string> = {};
+  if (typeof window !== "undefined") {
+    const byokTreg = window.localStorage.getItem("selfstack_byok_treg")?.trim();
+    const byokLooot = window.localStorage.getItem("selfstack_byok_looot")?.trim();
+    if (byokTreg) headers["x-selfstack-treg-token"] = byokTreg;
+    if (byokLooot) headers["x-selfstack-looot-key"] = byokLooot;
+  }
+  if (!hasBackendConfig()) return headers;
   try {
     const client = getBackendClient();
     const { data } = await client.auth.getSession();
@@ -43,10 +50,10 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (data as any)?.session?.token ?? (data as any)?.token ?? undefined;
     if (token) {
-      return { Authorization: `Bearer ${token}` };
+      headers.Authorization = `Bearer ${token}`;
     }
   } catch {
     // Fall back to cookie auth or unauthenticated
   }
-  return {};
+  return headers;
 }

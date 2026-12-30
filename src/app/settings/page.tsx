@@ -24,10 +24,15 @@ export default function SettingsPage() {
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [byokTreg, setByokTreg] = useState("");
+  const [byokLooot, setByokLooot] = useState("");
+  const [byokSaved, setByokSaved] = useState(false);
 
   useEffect(() => {
     const local = loadLocalWorkspace();
     if (local) setWorkspace(local);
+    setByokTreg(window.localStorage.getItem("selfstack_byok_treg") ?? "");
+    setByokLooot(window.localStorage.getItem("selfstack_byok_looot") ?? "");
 
     if (hasBackendConfig()) {
       void getBackendClient()
@@ -222,6 +227,61 @@ export default function SettingsPage() {
               placeholder="https://yourdomain.dev"
               className="mt-1.5 w-full border border-border-strong bg-background px-3 py-2 text-xs focus:border-accent focus:outline-none"
             />
+          </div>
+        </section>
+
+        {/* Optional BYOK Social Data Gateways (treg.to + looot.ai) */}
+        <section className="space-y-4 border border-border bg-surface p-6">
+          <div className="flex items-center justify-between">
+            <p className="text-[11px] uppercase tracking-[0.18em] text-accent">
+              Social Data Gateways (treg.to + looot.ai · BYOK)
+            </p>
+            {byokSaved && (
+              <span className="text-[11px] text-accent">Saved locally</span>
+            )}
+          </div>
+          <p className="text-xs leading-relaxed text-muted">
+            SelfStack automatically uses server-configured gateways when
+            available. Open-source users can also bring their own{" "}
+            <strong className="text-foreground">treg.to</strong> (primary) or{" "}
+            <strong className="text-foreground">looot.ai</strong> (fallback)
+            key here — stored only in your browser.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
+                treg.to Token (X-Treg-Token)
+              </label>
+              <input
+                type="password"
+                value={byokTreg}
+                onChange={(e) => {
+                  setByokTreg(e.target.value);
+                  window.localStorage.setItem("selfstack_byok_treg", e.target.value);
+                  setByokSaved(true);
+                  setTimeout(() => setByokSaved(false), 1500);
+                }}
+                placeholder="Optional BYOK token"
+                className="mt-1.5 w-full border border-border-strong bg-background px-3 py-2 text-xs focus:border-accent focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
+                looot.ai Key (Bearer)
+              </label>
+              <input
+                type="password"
+                value={byokLooot}
+                onChange={(e) => {
+                  setByokLooot(e.target.value);
+                  window.localStorage.setItem("selfstack_byok_looot", e.target.value);
+                  setByokSaved(true);
+                  setTimeout(() => setByokSaved(false), 1500);
+                }}
+                placeholder="Optional BYOK key"
+                className="mt-1.5 w-full border border-border-strong bg-background px-3 py-2 text-xs focus:border-accent focus:outline-none"
+              />
+            </div>
           </div>
         </section>
 

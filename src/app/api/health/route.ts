@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getModelId } from "@/core/ai/bedrock";
+import { getGatewayStatus } from "@/core/gateways/social-gateway";
 import {
   getDailyBudgetUsd,
   getTodayGlobalSpendUsd,
@@ -19,6 +20,7 @@ export async function GET() {
       editorial: getModelId("editorial"),
       embedding: getModelId("embedding"),
     },
+    gateways: getGatewayStatus(),
     budget: {
       dailyCapUsd,
       spentTodayUsd,

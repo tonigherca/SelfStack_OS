@@ -12,6 +12,10 @@ import {
   guardHeaders,
   recordServerBedrockSpend,
 } from "@/lib/server-guard";
+import {
+  resolveGatewayCredentials,
+  searchLinkedInRadarViaGateway,
+} from "@/core/gateways/social-gateway";
 
 const RadarScanSchema = z.object({
   topics: z.array(z.string().min(2).max(60)).min(1).max(5),
@@ -58,8 +62,11 @@ export async function POST(request: NextRequest) {
     const primaryQuery = topics[0].trim();
     const secondaryQuery = topics[1]?.trim() || primaryQuery;
 
-    // Live, zero-key public searches across Hacker News, Bluesky, and GitHub
-    const [hnRes, bskyPostsRes, bskyActorsRes, ghReposRes] = await Promise.all([
+    const gatewayCreds = resolveGatewayCredentials(request.headers);
+
+    // Live searches across Hacker News, Bluesky, GitHub + LinkedIn via treg.to/looot.ai gateway
+    const [hnRes, bskyPostsRes, bskyActorsRes, ghReposRes, liRadar] =
+      await Promise.all([
       fetchJsonSafe<{
         hits?: Array<{
           objectID: string;
@@ -103,6 +110,7 @@ export async function POST(request: NextRequest) {
       }>(
         `https://api.github.com/search/repositories?q=${encodeURIComponent(primaryQuery)}&sort=updated&per_page=6`,
       ),
+      searchLinkedInRadarViaGateway(primaryQuery, gatewayCreds),
     ]);
 
     const rawDiscussions: Array<{
@@ -111,7 +119,7 @@ export async function POST(request: NextRequest) {
       url: string;
       author: string;
       meta: string;
-    }> = [];
+    }> = [...liRadar.posts];
 
     for (const hit of hnRes?.hits ?? []) {
       if (!hit.title) continue;
@@ -144,7 +152,7 @@ export async function POST(request: NextRequest) {
       handle: string;
       url: string;
       bio: string;
-    }> = [];
+    }> = [...liRadar.peers];
 
     for (const a of bskyActorsRes?.actors ?? []) {
       if (!a.handle) continue;
@@ -193,7 +201,7 @@ Return ONLY valid JSON:
 {
   "discussionsToReply": [
     {
-      "platform": "Hacker News" | "Bluesky",
+      "platform": "LinkedIn" | "Hacker News" | "Bluesky",
       "title": "<string>",
       "url": "<exact url from candidate>",
       "author": "<string>",
@@ -204,7 +212,7 @@ Return ONLY valid JSON:
   ],
   "peersToConnect": [
     {
-      "platform": "Bluesky" | "GitHub",
+      "platform": "LinkedIn" | "Bluesky" | "GitHub",
       "name": "<string>",
       "handle": "<string>",
       "url": "<exact url from candidate>",
@@ -271,6 +279,7 @@ Pick up to 5 discussions and up to 5 builders. Return ONLY the JSON object.`,
         discussionsToReply: curated.discussionsToReply ?? [],
         peersToConnect: curated.peersToConnect ?? [],
         linkedinSmartLinks,
+        gatewayProviderUsed: liRadar.providerUsed,
         usage: {
           modelId,
           tier: "fast",

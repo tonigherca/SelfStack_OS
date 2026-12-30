@@ -13,6 +13,11 @@ import {
   fetchHackerNewsSignal,
   fetchRedditSignal,
 } from "@/core/extraction/social";
+import {
+  fetchLinkedInSignalViaGateway,
+  fetchXSignalViaGateway,
+  resolveGatewayCredentials,
+} from "@/core/gateways/social-gateway";
 import { DRAFT_IDENTITY_EXTRACTION_SYSTEM_PROMPT } from "@/core/extraction/prompt";
 import type { ObservedIdentity } from "@/core/domain/types";
 import {
@@ -39,10 +44,33 @@ function parseSmartInput(raw?: string): {
   blueskyHandle?: string;
   redditUsername?: string;
   hnUsername?: string;
-  detectedType?: "github" | "bluesky" | "reddit" | "hn" | "url" | "writing";
+  linkedinHandle?: string;
+  xHandle?: string;
+  detectedType?:
+    | "github"
+    | "bluesky"
+    | "reddit"
+    | "hn"
+    | "linkedin"
+    | "x"
+    | "url"
+    | "writing";
 } {
   const s = raw?.trim();
   if (!s) return {};
+
+  // LinkedIn profile URL or in/handle
+  if (
+    /^https?:\/\/(?:www\.)?linkedin\.com\/in\//i.test(s) ||
+    /^in\/[a-zA-Z0-9_-]+$/i.test(s)
+  ) {
+    return { linkedinHandle: s, detectedType: "linkedin" };
+  }
+
+  // X / Twitter profile URL
+  if (/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/[a-zA-Z0-9_]+/i.test(s)) {
+    return { xHandle: s, detectedType: "x" };
+  }
 
   // Bluesky URL or .bsky.social handle
   if (
@@ -119,16 +147,20 @@ export async function POST(request: NextRequest) {
       !smart.blueskyHandle &&
       !smart.redditUsername &&
       !smart.hnUsername &&
+      !smart.linkedinHandle &&
+      !smart.xHandle &&
       (!pastedWriting?.trim() || pastedWriting.trim().length < 25)
     ) {
       return NextResponse.json(
         {
           error:
-            "Drop a GitHub, Bluesky (@handle.bsky.social), Reddit (u/name), Hacker News (hn:name), site URL, or paste a short piece of your writing.",
+            "Drop a LinkedIn URL, X URL, GitHub, Bluesky (@handle.bsky.social), Reddit (u/name), Hacker News (hn:name), site URL, or paste your writing.",
         },
         { status: 400 },
       );
     }
+
+    const gatewayCreds = resolveGatewayCredentials(request.headers);
 
     const [bundle, socialRes] = await Promise.all([
       collectPublicSignals({
@@ -136,13 +168,17 @@ export async function POST(request: NextRequest) {
         websiteUrl,
         pastedWriting,
       }),
-      smart.blueskyHandle
-        ? fetchBlueskySignal(smart.blueskyHandle)
-        : smart.redditUsername
-          ? fetchRedditSignal(smart.redditUsername)
-          : smart.hnUsername
-            ? fetchHackerNewsSignal(smart.hnUsername)
-            : Promise.resolve(null),
+      smart.linkedinHandle
+        ? fetchLinkedInSignalViaGateway(smart.linkedinHandle, gatewayCreds)
+        : smart.xHandle
+          ? fetchXSignalViaGateway(smart.xHandle, gatewayCreds)
+          : smart.blueskyHandle
+            ? fetchBlueskySignal(smart.blueskyHandle)
+            : smart.redditUsername
+              ? fetchRedditSignal(smart.redditUsername)
+              : smart.hnUsername
+                ? fetchHackerNewsSignal(smart.hnUsername)
+                : Promise.resolve(null),
     ]);
 
     if (socialRes) {
