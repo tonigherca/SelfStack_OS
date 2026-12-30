@@ -10,9 +10,16 @@ import {
 import { collectPublicSignals } from "@/core/extraction/github";
 import {
   fetchBlueskySignal,
+  fetchDevToSignal,
   fetchHackerNewsSignal,
+  fetchMastodonSignal,
   fetchRedditSignal,
+  fetchSubstackOrRssSignal,
 } from "@/core/extraction/social";
+import {
+  extractYouTubeVideoId,
+  fetchYouTubeVideoSignal,
+} from "@/core/extraction/media";
 import {
   fetchLinkedInSignalViaGateway,
   fetchXSignalViaGateway,
@@ -46,6 +53,10 @@ function parseSmartInput(raw?: string): {
   hnUsername?: string;
   linkedinHandle?: string;
   xHandle?: string;
+  rssOrSubstackUrl?: string;
+  devtoHandle?: string;
+  mastodonHandle?: string;
+  youtubeUrl?: string;
   detectedType?:
     | "github"
     | "bluesky"
@@ -53,6 +64,10 @@ function parseSmartInput(raw?: string): {
     | "hn"
     | "linkedin"
     | "x"
+    | "substack_rss"
+    | "devto"
+    | "mastodon"
+    | "youtube"
     | "url"
     | "writing";
 } {
@@ -70,6 +85,35 @@ function parseSmartInput(raw?: string): {
   // X / Twitter profile URL
   if (/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/[a-zA-Z0-9_]+/i.test(s)) {
     return { xHandle: s, detectedType: "x" };
+  }
+
+  // YouTube video URL
+  if (extractYouTubeVideoId(s)) {
+    return { youtubeUrl: s, detectedType: "youtube" };
+  }
+
+  // Dev.to URL or devto:username
+  if (
+    /^https?:\/\/(?:www\.)?dev\.to\/[a-zA-Z0-9_-]+/i.test(s) ||
+    /^devto:[a-zA-Z0-9_-]+$/i.test(s)
+  ) {
+    return { devtoHandle: s, detectedType: "devto" };
+  }
+
+  // Mastodon URL (https://instance/@user) or @user@instance
+  if (
+    /^https?:\/\/[a-z0-9.-]+\/@[a-zA-Z0-9_]+/i.test(s) ||
+    /^@?[a-zA-Z0-9_]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(s)
+  ) {
+    return { mastodonHandle: s, detectedType: "mastodon" };
+  }
+
+  // Substack or explicit RSS/Atom feed URL
+  if (
+    /substack\.com/i.test(s) ||
+    /\/(?:feed|rss|atom)(?:\.xml)?\/?$/i.test(s)
+  ) {
+    return { rssOrSubstackUrl: s, detectedType: "substack_rss" };
   }
 
   // Bluesky URL or .bsky.social handle
@@ -149,12 +193,16 @@ export async function POST(request: NextRequest) {
       !smart.hnUsername &&
       !smart.linkedinHandle &&
       !smart.xHandle &&
+      !smart.rssOrSubstackUrl &&
+      !smart.devtoHandle &&
+      !smart.mastodonHandle &&
+      !smart.youtubeUrl &&
       (!pastedWriting?.trim() || pastedWriting.trim().length < 25)
     ) {
       return NextResponse.json(
         {
           error:
-            "Drop a LinkedIn URL, X URL, GitHub, Bluesky (@handle.bsky.social), Reddit (u/name), Hacker News (hn:name), site URL, or paste your writing.",
+            "Drop a LinkedIn, X, GitHub, Bluesky, Substack/RSS, Dev.to, Mastodon, YouTube, Reddit, Hacker News, or site URL — or paste your writing.",
         },
         { status: 400 },
       );
@@ -172,13 +220,28 @@ export async function POST(request: NextRequest) {
         ? fetchLinkedInSignalViaGateway(smart.linkedinHandle, gatewayCreds)
         : smart.xHandle
           ? fetchXSignalViaGateway(smart.xHandle, gatewayCreds)
-          : smart.blueskyHandle
-            ? fetchBlueskySignal(smart.blueskyHandle)
-            : smart.redditUsername
-              ? fetchRedditSignal(smart.redditUsername)
-              : smart.hnUsername
-                ? fetchHackerNewsSignal(smart.hnUsername)
-                : Promise.resolve(null),
+          : smart.rssOrSubstackUrl
+            ? fetchSubstackOrRssSignal(smart.rssOrSubstackUrl)
+            : smart.devtoHandle
+              ? fetchDevToSignal(smart.devtoHandle)
+              : smart.mastodonHandle
+                ? fetchMastodonSignal(smart.mastodonHandle)
+                : smart.youtubeUrl
+                  ? fetchYouTubeVideoSignal(smart.youtubeUrl).then((v) =>
+                      v
+                        ? {
+                            sourceLabel: `YouTube (${v.author})`,
+                            rawText: `### SOURCE: YOUTUBE (${v.url})\nTitle: ${v.title}\nCreator: ${v.author}\n${v.hasTranscript ? "Transcript" : "Description"}:\n${v.transcript}`,
+                          }
+                        : null,
+                    )
+                  : smart.blueskyHandle
+                    ? fetchBlueskySignal(smart.blueskyHandle)
+                    : smart.redditUsername
+                      ? fetchRedditSignal(smart.redditUsername)
+                      : smart.hnUsername
+                        ? fetchHackerNewsSignal(smart.hnUsername)
+                        : Promise.resolve(null),
     ]);
 
     if (socialRes) {

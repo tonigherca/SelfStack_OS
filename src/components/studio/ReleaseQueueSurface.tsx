@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Copy,
   Check,
+  ExternalLink,
+  Loader2,
   MessageSquarePlus,
   Send,
   UserPlus,
@@ -43,9 +45,100 @@ export function ReleaseQueueSurface({
 }: ReleaseQueueSurfaceProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [webhookStatus, setWebhookStatus] = useState<string | null>(null);
+  const [publishStatus, setPublishStatus] = useState<Record<string, string>>({});
+  const [publishingId, setPublishingId] = useState<string | null>(null);
+  const [bskyOpen, setBskyOpen] = useState(false);
+  const [bskyHandle, setBskyHandle] = useState(() =>
+    typeof window !== "undefined"
+      ? window.localStorage.getItem("selfstack_bsky_handle") ?? ""
+      : "",
+  );
+  const [bskyAppPassword, setBskyAppPassword] = useState(() =>
+    typeof window !== "undefined"
+      ? window.localStorage.getItem("selfstack_bsky_app_pw") ?? ""
+      : "",
+  );
   const [resonanceInputs, setResonanceInputs] = useState<Record<string, string>>(
     {},
   );
+
+  function saveBskyCreds(handle: string, pw: string) {
+    setBskyHandle(handle);
+    setBskyAppPassword(pw);
+    if (typeof window !== "undefined") {
+      if (handle.trim()) window.localStorage.setItem("selfstack_bsky_handle", handle.trim());
+      else window.localStorage.removeItem("selfstack_bsky_handle");
+      if (pw.trim()) window.localStorage.setItem("selfstack_bsky_app_pw", pw.trim());
+      else window.localStorage.removeItem("selfstack_bsky_app_pw");
+    }
+  }
+
+  async function handlePublishBluesky(draft: StudioDraft) {
+    if (!bskyHandle.trim() || !bskyAppPassword.trim()) {
+      setBskyOpen(true);
+      setPublishStatus((p) => ({
+        ...p,
+        [draft.id]: "Add your Bluesky handle & App Password below first (stored locally in your browser).",
+      }));
+      return;
+    }
+    setPublishingId(draft.id);
+    setPublishStatus((p) => ({ ...p, [draft.id]: "Publishing to Bluesky…" }));
+    try {
+      const res = await fetch("/api/publish/bluesky", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          handle: bskyHandle.trim(),
+          appPassword: bskyAppPassword.trim(),
+          text: draft.content,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setPublishStatus((p) => ({
+          ...p,
+          [draft.id]: json.error || "Bluesky publish failed.",
+        }));
+        return;
+      }
+      onUpdateDraft(draft.id, {
+        status: "published",
+        publishedUrl: json.postUrl,
+      });
+      setPublishStatus((p) => ({
+        ...p,
+        [draft.id]: `Published ${json.postCount > 1 ? `${json.postCount}-post thread` : "live"} on Bluesky!`,
+      }));
+    } catch (err) {
+      setPublishStatus((p) => ({
+        ...p,
+        [draft.id]: err instanceof Error ? err.message : "Network error.",
+      }));
+    } finally {
+      setPublishingId(null);
+    }
+  }
+
+  function handleOpenLinkedInComposer(draft: StudioDraft) {
+    void navigator.clipboard.writeText(draft.content);
+    setCopiedId(draft.id);
+    setTimeout(() => setCopiedId(null), 1800);
+    const url = `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(draft.content.slice(0, 2800))}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  function handleOpenXComposer(draft: StudioDraft) {
+    void navigator.clipboard.writeText(draft.content);
+    setCopiedId(draft.id);
+    setTimeout(() => setCopiedId(null), 1800);
+    const snippet =
+      draft.content.length <= 275
+        ? draft.content
+        : `${draft.content.slice(0, 272)}…`;
+    const url = `https://x.com/intent/post?text=${encodeURIComponent(snippet)}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 
   const guide =
     PLATFORM_GUIDES[rhythm.primaryPlatform] ?? PLATFORM_GUIDES.linkedin;
@@ -339,13 +432,43 @@ export function ReleaseQueueSurface({
                       </>
                     )}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenLinkedInComposer(d)}
+                    className="inline-flex items-center gap-1 border border-border px-2.5 py-1 text-muted hover:border-accent hover:text-accent"
+                    title="Copies text and opens LinkedIn composer"
+                  >
+                    LinkedIn <ExternalLink className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenXComposer(d)}
+                    className="inline-flex items-center gap-1 border border-border px-2.5 py-1 text-muted hover:border-accent hover:text-accent"
+                    title="Copies text and opens X composer"
+                  >
+                    X <ExternalLink className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={publishingId === d.id}
+                    onClick={() => void handlePublishBluesky(d)}
+                    className="inline-flex items-center gap-1 border border-border-strong px-2.5 py-1 text-foreground hover:border-accent hover:text-accent disabled:opacity-50"
+                    title="Direct ATProto publish (auto-threads long posts)"
+                  >
+                    {publishingId === d.id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Send className="h-3 w-3 text-accent" />
+                    )}
+                    Bluesky
+                  </button>
                   {rhythm.releaseWebhookUrl && (
                     <button
                       type="button"
                       onClick={() => void handlePushWebhook(d)}
                       className="inline-flex items-center gap-1 border border-border px-2.5 py-1 text-muted hover:border-accent hover:text-accent"
                     >
-                      <Send className="h-3 w-3" /> Push Webhook
+                      <Send className="h-3 w-3" /> Webhook
                     </button>
                   )}
                   <button
@@ -358,12 +481,55 @@ export function ReleaseQueueSurface({
                     <CheckCircle2 className="h-3 w-3" /> Mark Published
                   </button>
                 </div>
+                {publishStatus[d.id] && (
+                  <p className="text-[11px] text-accent">
+                    {publishStatus[d.id]}
+                  </p>
+                )}
               </div>
             ))}
           </div>
         )}
 
-        {/* Optional Outbound Webhook (n8n / Zapier / Buffer) */}
+        {/* Direct Bluesky ATProto Publishing (Local BYOK App Password) */}
+        <div className="space-y-2 border-t border-border pt-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] uppercase tracking-[0.16em] text-muted">
+              Direct Bluesky Publishing (ATProto App Password · Local Only)
+            </span>
+            <button
+              type="button"
+              onClick={() => setBskyOpen((o) => !o)}
+              className="text-[10px] uppercase tracking-[0.14em] text-accent hover:underline"
+            >
+              {bskyOpen
+                ? "Hide"
+                : bskyHandle
+                  ? `Connected: @${bskyHandle.replace(/^@/, "")}`
+                  : "Connect Bluesky"}
+            </button>
+          </div>
+          {bskyOpen && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                value={bskyHandle}
+                onChange={(e) => saveBskyCreds(e.target.value, bskyAppPassword)}
+                placeholder="handle.bsky.social"
+                className="border border-border-strong bg-background px-3 py-1.5 text-xs text-foreground placeholder:text-muted/45 focus:border-accent focus:outline-none"
+              />
+              <input
+                type="password"
+                value={bskyAppPassword}
+                onChange={(e) => saveBskyCreds(bskyHandle, e.target.value)}
+                placeholder="xxxx-xxxx-xxxx-xxxx (App Password)"
+                className="border border-border-strong bg-background px-3 py-1.5 text-xs text-foreground placeholder:text-muted/45 focus:border-accent focus:outline-none"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Optional Outbound Webhook (n8n / Zapier / Buffer / Postiz) */}
         <div className="space-y-1.5 border-t border-border pt-3">
           <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
             Optional Release Webhook (n8n / Zapier / Buffer / Bluesky poster)
@@ -394,9 +560,21 @@ export function ReleaseQueueSurface({
               key={d.id}
               className="border border-border bg-surface/50 p-4 space-y-2.5"
             >
-              <p className="font-editorial text-base font-light text-foreground">
-                {d.title}
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-editorial text-base font-light text-foreground">
+                  {d.title}
+                </p>
+                {d.publishedUrl && (
+                  <a
+                    href={d.publishedUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.14em] text-accent hover:underline"
+                  >
+                    Live Post <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
               <div className="flex gap-2">
                 <input
                   type="text"

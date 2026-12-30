@@ -261,8 +261,67 @@ export async function fetchLinkedInSignalViaGateway(
   return null;
 }
 
+function formatXProfileClean(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const root = (raw as any)?.output ?? (raw as any)?.data ?? raw;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const u = (root as any)?.user ?? (root as any)?.profile ?? root;
+  if (!u || typeof u !== "object") return compactJson(raw, 1800);
+
+  const name = u.name ?? u.full_name ?? "";
+  const handle = u.username ?? u.screen_name ?? "";
+  const bio = u.description ?? u.bio ?? "";
+  const location = u.location ?? "";
+  const followers = u.followers_count ?? u.public_metrics?.followers_count ?? "";
+
+  const formatted = [
+    name ? `Name: ${name}` : "",
+    handle ? `Handle: @${handle}` : "",
+    bio ? `Bio: ${String(bio).replace(/\s+/g, " ").trim()}` : "",
+    location ? `Location: ${location}` : "",
+    followers !== "" ? `Followers: ${followers}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return formatted.length > 30 ? formatted : compactJson(raw, 1800);
+}
+
+function formatXTweetsClean(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const r = raw as any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const arr: any[] =
+    r?.output?.tweets ??
+    r?.output?.posts ??
+    r?.tweets ??
+    r?.data?.tweets ??
+    r?.data ??
+    (Array.isArray(r) ? r : []);
+
+  if (!Array.isArray(arr) || arr.length === 0) return "";
+
+  const cleaned = arr
+    .map((t, idx) => {
+      const text = String(t?.text ?? t?.full_text ?? t?.content ?? "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (text.length < 15 || text.startsWith("RT @")) return null;
+      const likes = t?.favorite_count ?? t?.likes ?? t?.public_metrics?.like_count ?? "";
+      return `${idx + 1}. ${text.slice(0, 320)}${likes !== "" ? ` (${likes} likes)` : ""}`;
+    })
+    .filter(Boolean)
+    .slice(0, 12);
+
+  return cleaned.length > 0
+    ? `Recent Original Posts (${cleaned.length}):\n${cleaned.join("\n")}`
+    : "";
+}
+
 /**
- * Fetches a public X (Twitter) profile via treg.to with automatic looot.ai web-search failover.
+ * Fetches a public X (Twitter) profile + up to 12 recent tweets via treg.to with automatic looot.ai failover.
  */
 export async function fetchXSignalViaGateway(
   inputRaw: string,
@@ -281,16 +340,22 @@ export async function fetchXSignalViaGateway(
   if (!username) return null;
 
   if (creds.tregToken) {
-    const profile = await callTreg(
-      "treg.x.user.profile",
-      { username },
-      creds.tregToken,
-    );
-    if (profile) {
+    const [profile, tweets] = await Promise.all([
+      callTreg("treg.x.user.profile", { username }, creds.tregToken),
+      callTreg("treg.x.user.tweets", { username }, creds.tregToken),
+    ]);
+    if (profile || tweets) {
+      const cleanProfile = formatXProfileClean(profile);
+      const cleanTweets = formatXTweetsClean(tweets);
+      const parts = [
+        `### SOURCE: X (@${username}) [via treg.to]`,
+        cleanProfile ? `PROFILE:\n${cleanProfile}` : "",
+        cleanTweets || "",
+      ].filter(Boolean);
       return {
         sourceLabel: `X (@${username})`,
         providerUsed: "treg",
-        rawText: `### SOURCE: X (@${username}) [via treg.to]\n${compactJson(profile, 3200)}`,
+        rawText: parts.join("\n\n"),
       };
     }
   }
