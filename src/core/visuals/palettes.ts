@@ -1,8 +1,16 @@
-import type { PortraitStyle, VisualMood } from "@/core/domain/types";
+import type {
+  LayoutGrammarId,
+  PortraitStyle,
+  RasterStyleId,
+  TypographyPairingId,
+  VisualIdentity,
+  VisualMood,
+} from "@/core/domain/types";
 
 export interface VisualPalette {
   id: VisualMood;
   label: string;
+  vibe: string;
   bg: string;
   surface: string;
   ink: string;
@@ -15,6 +23,7 @@ export const VISUAL_PALETTES: Record<VisualMood, VisualPalette> = {
   warm_paper: {
     id: "warm_paper",
     label: "Warm Paper",
+    vibe: "Stripe Press & literary essayist",
     bg: "#FAF8F5",
     surface: "#F2EDE4",
     ink: "#18181B",
@@ -25,6 +34,7 @@ export const VISUAL_PALETTES: Record<VisualMood, VisualPalette> = {
   obsidian_ink: {
     id: "obsidian_ink",
     label: "Obsidian Ink",
+    vibe: "Late-night systems engineer",
     bg: "#0B0B0E",
     surface: "#151519",
     ink: "#F4F0E8",
@@ -35,6 +45,7 @@ export const VISUAL_PALETTES: Record<VisualMood, VisualPalette> = {
   editorial_sage: {
     id: "editorial_sage",
     label: "Editorial Sage",
+    vibe: "Calm product craft & steady compounding",
     bg: "#F3F5F1",
     surface: "#E7ECE4",
     ink: "#19241D",
@@ -45,6 +56,7 @@ export const VISUAL_PALETTES: Record<VisualMood, VisualPalette> = {
   cobalt_blueprint: {
     id: "cobalt_blueprint",
     label: "Blueprint",
+    vibe: "Architectural precision & infrastructure",
     bg: "#0B132B",
     surface: "#132042",
     ink: "#F0F4FF",
@@ -52,7 +64,166 @@ export const VISUAL_PALETTES: Record<VisualMood, VisualPalette> = {
     accent: "#5BC0BE",
     border: "rgba(240,244,255,0.16)",
   },
+  swiss_vermilion: {
+    id: "swiss_vermilion",
+    label: "Swiss Vermilion",
+    vibe: "High-conviction contrarian manifesto",
+    bg: "#F7F5F0",
+    surface: "#ECE8DF",
+    ink: "#141414",
+    muted: "#5C5852",
+    accent: "#C83E2B",
+    border: "rgba(20,20,20,0.15)",
+  },
+  slate_ochre: {
+    id: "slate_ochre",
+    label: "Slate & Ochre",
+    vibe: "Industrial design & technical authority",
+    bg: "#16191D",
+    surface: "#20242A",
+    ink: "#EDEAE2",
+    muted: "#9A9EA6",
+    accent: "#D99B38",
+    border: "rgba(237,234,226,0.15)",
+  },
 };
+
+export interface TypographyPairing {
+  id: TypographyPairingId;
+  label: string;
+  vibe: string;
+  displayFont: string;
+  metaFont: string;
+  displayName: string;
+  metaName: string;
+}
+
+export const TYPOGRAPHY_PAIRINGS: Record<TypographyPairingId, TypographyPairing> = {
+  editorial_serif: {
+    id: "editorial_serif",
+    label: "Editorial Classic",
+    vibe: "Stripe Press · Monocle",
+    displayFont: "Georgia, 'Times New Roman', serif",
+    metaFont: "ui-monospace, Menlo, monospace",
+    displayName: "Fraunces / Georgia",
+    metaName: "JetBrains / Mono",
+  },
+  swiss_grotesk: {
+    id: "swiss_grotesk",
+    label: "Swiss Precision",
+    vibe: "Linear · Dieter Rams",
+    displayFont: "'Helvetica Neue', Arial, sans-serif",
+    metaFont: "ui-monospace, Menlo, monospace",
+    displayName: "Helvetica / Inter",
+    metaName: "Mono Labels",
+  },
+  technical_mono: {
+    id: "technical_mono",
+    label: "Systems Mono",
+    vibe: "RFCs · DevTools",
+    displayFont: "ui-monospace, Menlo, monospace",
+    metaFont: "ui-monospace, Menlo, monospace",
+    displayName: "Systems Mono",
+    metaName: "Technical Mono",
+  },
+  literary_slab: {
+    id: "literary_slab",
+    label: "Literary Humanist",
+    vibe: "Long-form · Essays",
+    displayFont: "Palatino, 'Book Antiqua', Georgia, serif",
+    metaFont: "Georgia, serif",
+    displayName: "Palatino / Serif",
+    metaName: "Book Serif",
+  },
+};
+
+export const LAYOUT_GRAMMARS: Record<
+  LayoutGrammarId,
+  { id: LayoutGrammarId; label: string; description: string }
+> = {
+  hairline_grid: {
+    id: "hairline_grid",
+    label: "Hairline Grid",
+    description: "Crisp 1px architectural frame with generous quiet margins.",
+  },
+  gallery_quiet: {
+    id: "gallery_quiet",
+    label: "Gallery Quiet",
+    description: "Borderless negative space with pure typographic tension.",
+  },
+  swiss_accent: {
+    id: "swiss_accent",
+    label: "Swiss Signal",
+    description: "Bold 6px vertical accent spine and high-contrast rule lines.",
+  },
+};
+
+export interface ArtDirectionTemplate {
+  id: string;
+  name: string;
+  tagline: string;
+  mood: VisualMood;
+  typography: TypographyPairingId;
+  layoutGrammar: LayoutGrammarId;
+  portraitStyle: PortraitStyle;
+  defaultRasterStyle: RasterStyleId;
+}
+
+export const ART_DIRECTION_TEMPLATES: ArtDirectionTemplate[] = [
+  {
+    id: "essayist",
+    name: "The Essayist",
+    tagline: "Warm Paper · Editorial Classic · Gallery Quiet",
+    mood: "warm_paper",
+    typography: "editorial_serif",
+    layoutGrammar: "gallery_quiet",
+    portraitStyle: "editorial_warm",
+    defaultRasterStyle: "editorial_print",
+  },
+  {
+    id: "architect",
+    name: "Systems Architect",
+    tagline: "Blueprint · Systems Mono · Hairline Grid",
+    mood: "cobalt_blueprint",
+    typography: "technical_mono",
+    layoutGrammar: "hairline_grid",
+    portraitStyle: "monochrome",
+    defaultRasterStyle: "minimalist_architecture",
+  },
+  {
+    id: "contrarian",
+    name: "The Contrarian",
+    tagline: "Swiss Vermilion · Swiss Precision · Swiss Signal",
+    mood: "swiss_vermilion",
+    typography: "swiss_grotesk",
+    layoutGrammar: "swiss_accent",
+    portraitStyle: "monochrome",
+    defaultRasterStyle: "swiss_risograph",
+  },
+  {
+    id: "craftsman",
+    name: "Quiet Craftsman",
+    tagline: "Obsidian Ink · Editorial Classic · Hairline Grid",
+    mood: "obsidian_ink",
+    typography: "editorial_serif",
+    layoutGrammar: "hairline_grid",
+    portraitStyle: "monochrome",
+    defaultRasterStyle: "monochrome_photo",
+  },
+];
+
+export function resolvePalette(visualIdentity: Pick<VisualIdentity, "mood" | "customAccentHex">): VisualPalette {
+  const base = VISUAL_PALETTES[visualIdentity.mood] ?? VISUAL_PALETTES.warm_paper;
+  const custom = visualIdentity.customAccentHex?.trim();
+  if (custom && /^#[0-9a-fA-F]{6}$/.test(custom)) {
+    return { ...base, accent: custom };
+  }
+  return base;
+}
+
+export function resolveTypography(id?: TypographyPairingId): TypographyPairing {
+  return (id && TYPOGRAPHY_PAIRINGS[id]) || TYPOGRAPHY_PAIRINGS.editorial_serif;
+}
 
 export const PORTRAIT_STYLES: Array<{
   id: PortraitStyle;

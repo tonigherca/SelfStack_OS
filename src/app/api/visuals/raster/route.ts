@@ -6,7 +6,7 @@ import {
   getLanguageModel,
   getModelId,
 } from "@/core/ai/bedrock";
-import { VISUAL_PALETTES } from "@/core/visuals/palettes";
+import { resolvePalette } from "@/core/visuals/palettes";
 import {
   enforceBedrockGuard,
   guardHeaders,
@@ -28,8 +28,16 @@ const RasterVisualSchema = z.object({
   povStatement: z.string().max(500).optional(),
   customDirection: z.string().max(800).optional(),
   mood: z
-    .enum(["warm_paper", "obsidian_ink", "editorial_sage", "cobalt_blueprint"])
+    .enum([
+      "warm_paper",
+      "obsidian_ink",
+      "editorial_sage",
+      "cobalt_blueprint",
+      "swiss_vermilion",
+      "slate_ochre",
+    ])
     .default("warm_paper"),
+  customAccentHex: z.string().max(12).optional(),
   aspect: z.enum(["16:9", "1:1"]).default("16:9"),
 });
 
@@ -73,10 +81,11 @@ export async function POST(request: NextRequest) {
       povStatement,
       customDirection,
       mood,
+      customAccentHex,
       aspect,
     } = parsed.data;
 
-    const palette = VISUAL_PALETTES[mood] ?? VISUAL_PALETTES.warm_paper;
+    const palette = resolvePalette({ mood, customAccentHex });
     const styleGuide = STYLE_GUIDES[style] ?? STYLE_GUIDES.editorial_print;
 
     // Step 1: Nova Pro Art Director synthesizes a bespoke editorial image prompt

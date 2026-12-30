@@ -7,7 +7,10 @@ import {
   getLanguageModel,
   getModelId,
 } from "@/core/ai/bedrock";
-import { VISUAL_PALETTES } from "@/core/visuals/palettes";
+import {
+  resolvePalette,
+  resolveTypography,
+} from "@/core/visuals/palettes";
 import {
   enforceBedrockGuard,
   guardHeaders,
@@ -20,7 +23,21 @@ const CustomVisualSchema = z.object({
   content: z.string().min(20).max(8000),
   povStatement: z.string().max(500).optional(),
   mood: z
-    .enum(["warm_paper", "obsidian_ink", "editorial_sage", "cobalt_blueprint"])
+    .enum([
+      "warm_paper",
+      "obsidian_ink",
+      "editorial_sage",
+      "cobalt_blueprint",
+      "swiss_vermilion",
+      "slate_ochre",
+    ])
+    .optional(),
+  customAccentHex: z.string().max(12).optional(),
+  typography: z
+    .enum(["editorial_serif", "swiss_grotesk", "technical_mono", "literary_slab"])
+    .optional(),
+  layoutGrammar: z
+    .enum(["hairline_grid", "gallery_quiet", "swiss_accent"])
     .optional(),
   aspect: z.enum(["16:9", "1:1"]).optional(),
   displayName: z.string().max(100).optional(),
@@ -91,6 +108,9 @@ export async function POST(request: NextRequest) {
       content,
       povStatement,
       mood = "warm_paper",
+      customAccentHex,
+      typography,
+      layoutGrammar = "hairline_grid",
       aspect = "16:9",
       displayName = "Founder",
       handle = "@founder",
@@ -175,16 +195,24 @@ Return ONLY the JSON object with exactly 3 distinct concepts.`,
     }
 
     // action === "render"
-    const palette = VISUAL_PALETTES[mood] ?? VISUAL_PALETTES.warm_paper;
+    const palette = resolvePalette({ mood, customAccentHex });
+    const typo = resolveTypography(typography);
     const W = aspect === "16:9" ? 1200 : 1080;
     const H = aspect === "16:9" ? 675 : 1080;
+
+    const frameRule =
+      layoutGrammar === "gallery_quiet"
+        ? `Borderless gallery canvas: <rect width="${W}" height="${H}" fill="${palette.bg}" /> with NO outer border box.`
+        : layoutGrammar === "swiss_accent"
+          ? `Swiss Signal spine: <rect width="${W}" height="${H}" fill="${palette.bg}" /> plus a bold left accent spine <rect x="0" y="0" width="12" height="${H}" fill="${palette.accent}" />.`
+          : `Hairline architectural frame: <rect width="${W}" height="${H}" fill="${palette.bg}" /> and subtle inner frame <rect x="36" y="36" width="${W - 72}" height="${H - 72}" fill="none" stroke="${palette.border}" stroke-width="1.5" />.`;
 
     const systemPrompt = `You are a master Swiss editorial SVG illustrator and information designer (Stripe Press / Linear / Economist visual desk).
 Generate a single, publication-grade, crisp vector SVG for a technical founder's post.
 
 STRICT TECHNICAL & DESIGN RULES:
 1. Output ONLY raw <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}">...</svg> with NO markdown fences, NO explanations, NO prose outside the SVG.
-2. Canvas size: exactly ${W} x ${H}. Outer background: <rect width="${W}" height="${H}" fill="${palette.bg}" /> and subtle inner frame <rect x="36" y="36" width="${W - 72}" height="${H - 72}" fill="none" stroke="${palette.border}" stroke-width="1.5" />.
+2. Canvas size: exactly ${W} x ${H}. ${frameRule}
 3. Palette ONLY (no random rainbow colors):
    - Background: ${palette.bg}
    - Surface / cards: ${palette.surface}
@@ -193,8 +221,8 @@ STRICT TECHNICAL & DESIGN RULES:
    - Accent: ${palette.accent}
    - Hairline Border: ${palette.border}
 4. Typography ONLY:
-   - Editorial headlines & callouts: font-family="Georgia, serif"
-   - Labels, kickers, metadata, nodes: font-family="ui-monospace, Menlo, monospace"
+   - Editorial headlines & callouts: font-family="${typo.displayFont}"
+   - Labels, kickers, metadata, nodes: font-family="${typo.metaFont}"
 5. STRICT COORDINATE & ANTI-OVERLAP HYGIENE (CRITICAL):
    - Outer safe box: x from 84 to ${W - 84}, y from 68 to ${H - 48}.
    - HEADER BAND (y = 76 to y = 148):

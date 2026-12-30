@@ -6,7 +6,8 @@ import type { PostVisualSpec, VisualIdentity } from "@/core/domain/types";
 import {
   downloadSvgAsPng,
   getInitials,
-  VISUAL_PALETTES,
+  resolvePalette,
+  resolveTypography,
   wrapSvgLines,
 } from "@/core/visuals/palettes";
 import { getAuthHeaders } from "@/lib/backend-client";
@@ -80,7 +81,9 @@ export function PostVisualStudio({
 
   // Native Raster Visuals (Nano Banana / GPT Image) state
   const [rasterProvider, setRasterProvider] = useState<RasterProvider>("gemini");
-  const [rasterStyle, setRasterStyle] = useState<RasterStyle>("editorial_print");
+  const [rasterStyle, setRasterStyle] = useState<RasterStyle>(
+    visualIdentity.defaultRasterStyle ?? "editorial_print",
+  );
   const [rasterDirection, setRasterDirection] = useState("");
   const [rasterLoading, setRasterLoading] = useState(false);
   const [rasterImageUrl, setRasterImageUrl] = useState<string | null>(null);
@@ -99,8 +102,9 @@ export function PostVisualStudio({
       : "",
   );
 
-  const palette =
-    VISUAL_PALETTES[visualIdentity.mood] ?? VISUAL_PALETTES.warm_paper;
+  const palette = resolvePalette(visualIdentity);
+  const typo = resolveTypography(visualIdentity.typography);
+  const grammar = visualIdentity.layoutGrammar ?? "hairline_grid";
   const W = aspect === "16:9" ? 1200 : 1080;
   const H = aspect === "16:9" ? 675 : 1080;
   const initials = getInitials(displayName || "Founder");
@@ -167,6 +171,9 @@ export function PostVisualStudio({
           content: draftContent,
           povStatement,
           mood: visualIdentity.mood,
+          customAccentHex: visualIdentity.customAccentHex,
+          typography: visualIdentity.typography,
+          layoutGrammar: visualIdentity.layoutGrammar,
           aspect,
           displayName,
           handle: visualIdentity.handle || "@founder",
@@ -210,6 +217,7 @@ export function PostVisualStudio({
           povStatement,
           customDirection: rasterDirection.trim() || undefined,
           mood: visualIdentity.mood,
+          customAccentHex: visualIdentity.customAccentHex,
           aspect,
         }),
       });
@@ -640,15 +648,20 @@ export function PostVisualStudio({
           aria-label="Generated Editorial Post Visual"
         >
           <rect width={W} height={H} fill={palette.bg} />
-          <rect
-            x="36"
-            y="36"
-            width={W - 72}
-            height={H - 72}
-            fill="none"
-            stroke={palette.border}
-            strokeWidth="1.5"
-          />
+          {grammar === "hairline_grid" && (
+            <rect
+              x="36"
+              y="36"
+              width={W - 72}
+              height={H - 72}
+              fill="none"
+              stroke={palette.border}
+              strokeWidth="1.5"
+            />
+          )}
+          {grammar === "swiss_accent" && (
+            <rect x="0" y="0" width="12" height={H} fill={palette.accent} />
+          )}
 
           {/* Top Kicker */}
           <circle cx="84" cy="84" r="5" fill={palette.accent} />
@@ -657,7 +670,7 @@ export function PostVisualStudio({
             y="89"
             fill={palette.accent}
             fontSize="14"
-            fontFamily="ui-monospace, Menlo, monospace"
+            fontFamily={typo.metaFont}
             letterSpacing="3"
           >
             {(spec.kicker || "FOUNDER NOTE").toUpperCase()}
@@ -672,7 +685,7 @@ export function PostVisualStudio({
                 y={152 + i * 52}
                 fill={palette.ink}
                 fontSize="42"
-                fontFamily="Georgia, serif"
+                fontFamily={typo.displayFont}
                 fontWeight="300"
               >
                 {line}

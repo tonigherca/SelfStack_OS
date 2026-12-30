@@ -228,7 +228,26 @@ export type VisualMood =
   | "warm_paper"
   | "obsidian_ink"
   | "editorial_sage"
-  | "cobalt_blueprint";
+  | "cobalt_blueprint"
+  | "swiss_vermilion"
+  | "slate_ochre";
+
+export type TypographyPairingId =
+  | "editorial_serif"
+  | "swiss_grotesk"
+  | "technical_mono"
+  | "literary_slab";
+
+export type LayoutGrammarId =
+  | "hairline_grid"
+  | "gallery_quiet"
+  | "swiss_accent";
+
+export type RasterStyleId =
+  | "editorial_print"
+  | "minimalist_architecture"
+  | "swiss_risograph"
+  | "monochrome_photo";
 
 export type PortraitStyle =
   | "monochrome"
@@ -241,6 +260,10 @@ export interface VisualIdentity {
   portraitStyle: PortraitStyle;
   handle: string;
   photoDataUrl?: string;
+  typography?: TypographyPairingId;
+  layoutGrammar?: LayoutGrammarId;
+  customAccentHex?: string;
+  defaultRasterStyle?: RasterStyleId;
 }
 
 export interface PostVisualSpec {
