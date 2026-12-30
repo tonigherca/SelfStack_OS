@@ -104,7 +104,94 @@ function compactJson(data: unknown, maxLen = 3500): string {
 }
 
 /**
- * Fetches a public LinkedIn profile + recent posts via treg.to with automatic looot.ai failover.
+ * Strips noisy LinkedIn JSON boilerplate (URNs, avatar URLs, tracking IDs) so Bedrock
+ * sees the founder's full Headline, About, Experience, and 10+ actual posts.
+ */
+function formatLinkedInProfileClean(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const root = (raw as any)?.output ?? (raw as any)?.data ?? raw;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const p = (root as any)?.profile ?? root;
+  if (!p || typeof p !== "object") return compactJson(raw, 2000);
+
+  const name = p.full_name ?? p.name ?? `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim();
+  const headline = p.headline ?? p.occupation ?? "";
+  const about = p.about ?? p.summary ?? "";
+  const location = p.location ?? p.city ?? p.country ?? "";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const experiences: any[] = Array.isArray(p.experiences ?? p.experience ?? p.positions)
+    ? (p.experiences ?? p.experience ?? p.positions).slice(0, 5)
+    : [];
+
+  const expLines = experiences
+    .map((e) => {
+      const title = e?.title ?? e?.role ?? "";
+      const company = e?.company ?? e?.company_name ?? "";
+      const desc = typeof e?.description === "string" ? e.description.replace(/\s+/g, " ").slice(0, 220) : "";
+      return title || company ? `- ${title}${company ? ` @ ${company}` : ""}${desc ? `: ${desc}` : ""}` : null;
+    })
+    .filter(Boolean);
+
+  const formatted = [
+    name ? `Name: ${name}` : "",
+    headline ? `Headline: ${headline}` : "",
+    location ? `Location: ${typeof location === "string" ? location : JSON.stringify(location)}` : "",
+    about ? `About:\n${String(about).slice(0, 1400)}` : "",
+    expLines.length ? `Experience:\n${expLines.join("\n")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return formatted.length > 60 ? formatted : compactJson(raw, 2000);
+}
+
+function formatLinkedInPostsClean(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const r = raw as any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const arr: any[] =
+    r?.output?.posts ??
+    r?.posts ??
+    r?.data?.posts ??
+    r?.data ??
+    r?.items ??
+    (Array.isArray(r) ? r : []);
+
+  if (!Array.isArray(arr) || arr.length === 0) return "";
+
+  const cleaned = arr
+    .map((post, idx) => {
+      const text = String(
+        post?.text ??
+          post?.commentary ??
+          post?.content ??
+          post?.description ??
+          post?.title ??
+          "",
+      )
+        .replace(/\s+/g, " ")
+        .trim();
+      if (text.length < 20) return null;
+      const likes = post?.num_likes ?? post?.likes ?? post?.reaction_count ?? "";
+      const comments = post?.num_comments ?? post?.comments ?? "";
+      const stats =
+        likes !== "" || comments !== ""
+          ? ` (${likes || 0} likes, ${comments || 0} comments)`
+          : "";
+      return `${idx + 1}. ${text.slice(0, 380)}${stats}`;
+    })
+    .filter(Boolean)
+    .slice(0, 12);
+
+  return cleaned.length > 0
+    ? `Recent Original Posts (${cleaned.length} posts):\n${cleaned.join("\n")}`
+    : "";
+}
+
+/**
+ * Fetches a public LinkedIn profile + up to 12 recent posts via treg.to with automatic looot.ai failover.
  */
 export async function fetchLinkedInSignalViaGateway(
   inputRaw: string,
@@ -139,10 +226,12 @@ export async function fetchLinkedInSignalViaGateway(
     ]);
 
     if (profile || posts) {
+      const cleanProfile = formatLinkedInProfileClean(profile);
+      const cleanPosts = formatLinkedInPostsClean(posts);
       const parts = [
         `### SOURCE: LINKEDIN (${profileUrl}) [via treg.to]`,
-        profile ? `Profile Data:\n${compactJson(profile, 2200)}` : "",
-        posts ? `Recent Posts:\n${compactJson(posts, 2200)}` : "",
+        cleanProfile ? `PROFILE:\n${cleanProfile}` : "",
+        cleanPosts || "",
       ].filter(Boolean);
       return {
         sourceLabel: `LinkedIn (in/${handle})`,
@@ -160,10 +249,11 @@ export async function fetchLinkedInSignalViaGateway(
       creds.loootKey,
     );
     if (profile) {
+      const cleanProfile = formatLinkedInProfileClean(profile);
       return {
         sourceLabel: `LinkedIn (in/${handle})`,
         providerUsed: "looot",
-        rawText: `### SOURCE: LINKEDIN (${profileUrl}) [via looot.ai]\n${compactJson(profile, 3500)}`,
+        rawText: `### SOURCE: LINKEDIN (${profileUrl}) [via looot.ai]\n${cleanProfile}`,
       };
     }
   }

@@ -229,16 +229,17 @@ They just handed you ONE trace of their work. Your job is to reflect back what y
 
 CRITICAL ANTI-HOROSCOPE RULES:
 - Never sound like astrology, poetic fluff, or generic praise ("meticulously craft visual experiences", "aesthetics of data", "passionate innovator").
-- Anchor your reflection in their ACTUAL flagship work: cite specific repository names, languages, companies, or concrete topics visible across their full profile — never latch onto a single decorative tagline.
+- Synthesize across their FULL profile (headline, about, career arc) AND multiple posts/repos — never fixate on just a single recent post or decorative tagline.
+- Anchor your reflection in concrete themes, roles, or projects visible across their body of work.
 - Name the quiet tension or unspoken stance underneath what they build — calmly, directly, in second person ("You...").
 - Keep it to 2-3 crisp, plain-spoken sentences. Grounded, honest, slightly startling.
 
 Return ONLY valid JSON:
 {
-  "reflection": "<2-3 calm, grounded, second-person sentences citing real work>",
-  "anchors": ["<specific repo/site/work detail #1>", "<specific repo/site/work detail #2>"]
+  "reflection": "<2-3 calm, grounded, second-person sentences citing real patterns across their work>",
+  "anchors": ["<specific profile/career/repo detail #1>", "<specific recurring post/project detail #2>"]
 }`,
-        prompt: `RAW TRACE PROVIDED BY THE FOUNDER:\n${bundle.rawTextSummary.slice(0, 4500)}\n\nReturn ONLY the JSON object.`,
+        prompt: `RAW TRACE PROVIDED BY THE FOUNDER:\n${bundle.rawTextSummary.slice(0, 6500)}\n\nReturn ONLY the JSON object.`,
         temperature: 0.3,
         maxOutputTokens: 500,
       }),
