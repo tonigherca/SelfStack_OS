@@ -234,10 +234,10 @@ ${JSON.stringify(rawPeers.slice(0, 10))}
 
 Pick up to 5 discussions and up to 5 builders. Return ONLY the JSON object.`,
       temperature: 0.25,
-      maxOutputTokens: 1500,
+      maxOutputTokens: 2400,
     });
 
-    const curated = extractJsonObject<{
+    let curated: {
       discussionsToReply?: Array<{
         platform: string;
         title: string;
@@ -255,7 +255,28 @@ Pick up to 5 discussions and up to 5 builders. Return ONLY the JSON object.`,
         bio: string;
         whyConnect: string;
       }>;
-    }>(text);
+    } = {};
+
+    try {
+      curated = extractJsonObject(text);
+    } catch (parseErr) {
+      console.warn(
+        "[/api/radar/scan] LLM JSON parse fallback:",
+        parseErr instanceof Error ? parseErr.message : parseErr,
+      );
+      curated = {
+        discussionsToReply: rawDiscussions.slice(0, 5).map((d) => ({
+          ...d,
+          whyRelevant: `Live ${d.platform} discussion matching your core topics.`,
+          suggestedAngle:
+            "Share a concrete lesson or tradeoff from your own engineering practice rather than a generic agreement.",
+        })),
+        peersToConnect: rawPeers.slice(0, 5).map((p) => ({
+          ...p,
+          whyConnect: `Active builder on ${p.platform} working in overlapping topics.`,
+        })),
+      };
+    }
 
     const inputTokens = usage?.inputTokens ?? 0;
     const outputTokens = usage?.outputTokens ?? 0;

@@ -117,9 +117,14 @@ function StudioInner() {
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
 
   const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"nav" | "workspace" | "conductor">("workspace");
   const [activeSurface, setActiveSurface] = useState<ActiveSurface>({
     type: "foundation",
   });
+
+  useEffect(() => {
+    setMobilePane("workspace");
+  }, [activeSurface]);
 
   // Draft editing, selection, history, copy & telemetry popover
   const [selectedPassage, setSelectedPassage] = useState<string>("");
@@ -1161,12 +1166,12 @@ function StudioInner() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       {/* Top Studio Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
-        <div className="flex items-center gap-3">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={() => setLeftCollapsed((c) => !c)}
-            className="p-1 text-muted hover:text-foreground"
+            className="hidden p-1 text-muted hover:text-foreground lg:inline-flex"
             title={leftCollapsed ? "Expand navigation" : "Collapse navigation"}
           >
             {leftCollapsed ? (
@@ -1175,20 +1180,20 @@ function StudioInner() {
               <PanelLeftClose className="h-4 w-4" />
             )}
           </button>
-          <Link href="/" className="flex items-center gap-2">
+          <Link href="/" className="flex shrink-0 items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-accent" />
             <span className="text-[11px] uppercase tracking-[0.22em]">
               SelfStack
             </span>
           </Link>
           {workspace.mode === "demo" && (
-            <span className="border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10px] uppercase tracking-[0.14em] text-accent">
+            <span className="hidden truncate border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10px] uppercase tracking-[0.14em] text-accent md:inline-block">
               Sample Founder · Marcus Lind
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-3 text-[11px]">
+        <div className="flex shrink-0 items-center gap-2 text-[11px] sm:gap-3">
           <ThemeToggle compact />
           {/* Nova Pro vs Claude 5.5 Live Switcher */}
           <div className="hidden items-center border border-border sm:flex">
@@ -1223,7 +1228,7 @@ function StudioInner() {
           <button
             type="button"
             onClick={() => setTelemetryOpen((o) => !o)}
-            className="text-muted hover:text-foreground"
+            className="hidden text-muted hover:text-foreground md:inline-flex md:items-center md:gap-1"
             title="Inspect live Amazon Bedrock model & cost breakdown"
           >
             Bedrock: <span className="text-foreground">${totalCostUsd.toFixed(5)}</span>
@@ -1231,7 +1236,7 @@ function StudioInner() {
 
           <Link
             href="/onboarding"
-            className="hidden text-muted hover:text-foreground sm:inline"
+            className="hidden text-muted hover:text-foreground lg:inline"
           >
             Shaping Wizard
           </Link>
@@ -1244,19 +1249,45 @@ function StudioInner() {
           </Link>
           <Link
             href="/auth"
-            className="border border-border-strong px-2.5 py-1 text-foreground hover:border-foreground"
+            className="whitespace-nowrap border border-border-strong px-2.5 py-1 text-foreground hover:border-foreground"
           >
             {signedInEmail ? signedInEmail.split("@")[0] : "Sign in"}
           </Link>
         </div>
       </header>
 
+      {/* Mobile Pane Switcher (< lg) */}
+      <div className="grid shrink-0 grid-cols-3 border-b border-border bg-surface text-[11px] uppercase tracking-[0.14em] lg:hidden">
+        {(
+          [
+            ["nav", "Queue"],
+            ["workspace", "Workspace"],
+            ["conductor", "Conductor"],
+          ] as const
+        ).map(([pane, label]) => (
+          <button
+            key={pane}
+            type="button"
+            onClick={() => setMobilePane(pane)}
+            className={`py-2.5 text-center transition-colors ${
+              mobilePane === pane
+                ? "border-b-2 border-accent text-foreground font-medium"
+                : "text-muted hover:text-foreground"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {/* Three-Panel Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* LEFT PANEL — Prioritized Work Queue */}
         <aside
-          className={`flex shrink-0 flex-col justify-between border-r border-border bg-surface/70 transition-all duration-200 ${
-            leftCollapsed ? "w-14" : "w-14 lg:w-64"
+          className={`${
+            mobilePane === "nav" ? "flex w-full" : "hidden"
+          } shrink-0 flex-col justify-between border-r border-border bg-surface/70 transition-all duration-200 lg:flex ${
+            leftCollapsed ? "lg:w-14" : "lg:w-64"
           }`}
         >
           <div className="overflow-y-auto p-3 space-y-6">
@@ -1591,7 +1622,9 @@ function StudioInner() {
         {/* CENTER PANEL — Context-Dependent Workspace (~60%) */}
         <main
           ref={mainScrollRef}
-          className="min-w-0 flex-1 overflow-y-auto px-5 py-7 lg:px-10"
+          className={`${
+            mobilePane === "workspace" ? "block" : "hidden"
+          } min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:block lg:px-10`}
         >
           {error && (
             <div className="mb-5 border border-red-500/40 bg-red-950/30 px-4 py-2.5 text-xs text-red-200">
@@ -2331,7 +2364,11 @@ function StudioInner() {
         </main>
 
         {/* RIGHT PANEL — THE CONDUCTOR (~40%) */}
-        <aside className="flex w-72 shrink-0 flex-col border-l border-border bg-surface/80 sm:w-80 lg:w-[370px] xl:w-[420px]">
+        <aside
+          className={`${
+            mobilePane === "conductor" ? "flex w-full" : "hidden"
+          } shrink-0 flex-col border-l border-border bg-surface/80 lg:flex lg:w-[370px] xl:w-[420px]`}
+        >
           <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
             <div>
               <p className="text-[10px] uppercase tracking-[0.22em] text-accent">

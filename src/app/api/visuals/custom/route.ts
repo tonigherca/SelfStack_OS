@@ -195,11 +195,21 @@ STRICT TECHNICAL & DESIGN RULES:
 4. Typography ONLY:
    - Editorial headlines & callouts: font-family="Georgia, serif"
    - Labels, kickers, metadata, nodes: font-family="ui-monospace, Menlo, monospace"
-5. Layout hygiene (CRITICAL):
-   - Keep generous breathing room (at least 72px margin from edges).
-   - NEVER let text overlap shapes or overflow right edges. Keep text lines concise (<= 34 chars per label/box) and use multiple <text> lines spaced by 24-32px when wrapping.
-   - Reserve the bottom band (y = ${H - 86} to ${H - 44}) for a quiet attribution footer: "${displayName} · ${handle}" on the left and "SELFSTACK" on the right.
-   - NO <script>, NO <foreignObject>, NO <image>, NO emojis, NO generic clip-art icons. Use clean geometric primitives: <rect>, <line>, <circle>, <path>, <polygon>, subtle grid dots, crisp arrows, architectural boxes, and strong typographic hierarchy.`;
+5. STRICT COORDINATE & ANTI-OVERLAP HYGIENE (CRITICAL):
+   - Outer safe box: x from 84 to ${W - 84}, y from 68 to ${H - 48}.
+   - HEADER BAND (y = 76 to y = 148):
+     * Kicker at (x=84, y=84), font-size="13", uppercase, letter-spacing="3".
+     * Single-line headline at (x=84, y=132), font-size="34", Georgia serif, MAXIMUM 38 characters so it NEVER clips the right margin. Do NOT add a long subtitle.
+   - DIAGRAM CANVAS BAND (y = 176 to y = ${H - 132}):
+     * ALL diagram rectangles, axes, arrows, cards, and labels MUST stay strictly inside x=[84..${W - 84}] and y=[176..${H - 132}].
+     * NEVER place ANY element below y = ${H - 128} except the footer!
+     * Keep layouts spacious and minimal: MAXIMUM 3 columns horizontally (each box width >= 260px with >= 28px gap) or a clean 2x2 grid (each cell width >= 460px).
+     * Inside any box/node: use text-anchor="middle" centered at boxX + boxW/2, font-size="15" or "16", MAXIMUM 22 characters per text line, and at least 26px vertical spacing between lines. NEVER let text touch or cross box borders.
+   - FOOTER BAND (y = ${H - 96} to y = ${H - 48}):
+     * Hairline <line x1="84" y1="${H - 92}" x2="${W - 84}" y2="${H - 92}" stroke="${palette.border}" />
+     * Left attribution at (x=84, y=${H - 58}): "${displayName} · ${handle}" (font-size="14", monospace).
+     * Right wordmark at (x=${W - 84}, y=${H - 58}, text-anchor="end"): "SELFSTACK" (font-size="13", monospace, letter-spacing="2").
+   - NO <script>, NO <foreignObject>, NO <image>, NO emojis, NO generic clip-art icons. Use clean geometric primitives: <rect>, <line>, <circle>, <path>, <polygon>, subtle grid dots, crisp arrows, and generous negative space.`;
 
     const userPrompt = previousSvg && refinement
       ? `Refine the existing editorial SVG below according to the founder's direction, keeping it grounded in the post and palette.
