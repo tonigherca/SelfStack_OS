@@ -26,6 +26,8 @@ export default function SettingsPage() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [byokTreg, setByokTreg] = useState("");
   const [byokLooot, setByokLooot] = useState("");
+  const [byokGemini, setByokGemini] = useState("");
+  const [byokOpenai, setByokOpenai] = useState("");
   const [byokSaved, setByokSaved] = useState(false);
 
   useEffect(() => {
@@ -33,6 +35,8 @@ export default function SettingsPage() {
     if (local) setWorkspace(local);
     setByokTreg(window.localStorage.getItem("selfstack_byok_treg") ?? "");
     setByokLooot(window.localStorage.getItem("selfstack_byok_looot") ?? "");
+    setByokGemini(window.localStorage.getItem("selfstack_byok_gemini") ?? "");
+    setByokOpenai(window.localStorage.getItem("selfstack_byok_openai") ?? "");
 
     if (hasBackendConfig()) {
       void getBackendClient()
@@ -279,6 +283,40 @@ export default function SettingsPage() {
                   setTimeout(() => setByokSaved(false), 1500);
                 }}
                 placeholder="Optional BYOK key"
+                className="mt-1.5 w-full border border-border-strong bg-background px-3 py-2 text-xs focus:border-accent focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
+                Google Gemini Key (Nano Banana Raster Visuals)
+              </label>
+              <input
+                type="password"
+                value={byokGemini}
+                onChange={(e) => {
+                  setByokGemini(e.target.value);
+                  window.localStorage.setItem("selfstack_byok_gemini", e.target.value);
+                  setByokSaved(true);
+                  setTimeout(() => setByokSaved(false), 1500);
+                }}
+                placeholder="AIza... (optional BYOK)"
+                className="mt-1.5 w-full border border-border-strong bg-background px-3 py-2 text-xs focus:border-accent focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] uppercase tracking-[0.16em] text-muted">
+                OpenAI API Key (gpt-image-1 Raster Visuals)
+              </label>
+              <input
+                type="password"
+                value={byokOpenai}
+                onChange={(e) => {
+                  setByokOpenai(e.target.value);
+                  window.localStorage.setItem("selfstack_byok_openai", e.target.value);
+                  setByokSaved(true);
+                  setTimeout(() => setByokSaved(false), 1500);
+                }}
+                placeholder="sk-... (optional BYOK)"
                 className="mt-1.5 w-full border border-border-strong bg-background px-3 py-2 text-xs focus:border-accent focus:outline-none"
               />
             </div>

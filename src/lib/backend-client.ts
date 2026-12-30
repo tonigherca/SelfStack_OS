@@ -39,8 +39,12 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   if (typeof window !== "undefined") {
     const byokTreg = window.localStorage.getItem("selfstack_byok_treg")?.trim();
     const byokLooot = window.localStorage.getItem("selfstack_byok_looot")?.trim();
+    const byokGemini = window.localStorage.getItem("selfstack_byok_gemini")?.trim();
+    const byokOpenai = window.localStorage.getItem("selfstack_byok_openai")?.trim();
     if (byokTreg) headers["x-selfstack-treg-token"] = byokTreg;
     if (byokLooot) headers["x-selfstack-looot-key"] = byokLooot;
+    if (byokGemini) headers["x-selfstack-gemini-key"] = byokGemini;
+    if (byokOpenai) headers["x-selfstack-openai-key"] = byokOpenai;
   }
   if (!hasBackendConfig()) return headers;
   try {

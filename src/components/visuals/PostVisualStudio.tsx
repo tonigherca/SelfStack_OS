@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Download, Loader2, Sparkles, Wand2, X } from "lucide-react";
+import { Check, Copy, Download, Image as ImageIcon, Loader2, Sparkles, Wand2, X } from "lucide-react";
 import type { PostVisualSpec, VisualIdentity } from "@/core/domain/types";
 import {
   downloadSvgAsPng,
@@ -36,8 +36,20 @@ interface PostVisualStudioProps {
   onClose: () => void;
 }
 
-type LayoutKey = "contrast" | "quote" | "flow" | "before_after" | "custom";
+type LayoutKey =
+  | "contrast"
+  | "quote"
+  | "flow"
+  | "before_after"
+  | "custom"
+  | "raster";
 type AspectKey = "16:9" | "1:1";
+type RasterProvider = "gemini" | "openai";
+type RasterStyle =
+  | "editorial_print"
+  | "minimalist_architecture"
+  | "swiss_risograph"
+  | "monochrome_photo";
 
 export function PostVisualStudio({
   spec,
@@ -65,6 +77,27 @@ export function PostVisualStudio({
   const [customLoading, setCustomLoading] = useState(false);
   const [refineInput, setRefineInput] = useState("");
   const [customError, setCustomError] = useState<string | null>(null);
+
+  // Native Raster Visuals (Nano Banana / GPT Image) state
+  const [rasterProvider, setRasterProvider] = useState<RasterProvider>("gemini");
+  const [rasterStyle, setRasterStyle] = useState<RasterStyle>("editorial_print");
+  const [rasterDirection, setRasterDirection] = useState("");
+  const [rasterLoading, setRasterLoading] = useState(false);
+  const [rasterImageUrl, setRasterImageUrl] = useState<string | null>(null);
+  const [rasterArtPrompt, setRasterArtPrompt] = useState<string | null>(null);
+  const [rasterError, setRasterError] = useState<string | null>(null);
+  const [rasterPromptCopied, setRasterPromptCopied] = useState(false);
+  const [inlineKeyOpen, setInlineKeyOpen] = useState(false);
+  const [inlineGeminiKey, setInlineGeminiKey] = useState(() =>
+    typeof window !== "undefined"
+      ? window.localStorage.getItem("selfstack_byok_gemini") ?? ""
+      : "",
+  );
+  const [inlineOpenaiKey, setInlineOpenaiKey] = useState(() =>
+    typeof window !== "undefined"
+      ? window.localStorage.getItem("selfstack_byok_openai") ?? ""
+      : "",
+  );
 
   const palette =
     VISUAL_PALETTES[visualIdentity.mood] ?? VISUAL_PALETTES.warm_paper;
@@ -157,7 +190,53 @@ export function PostVisualStudio({
     }
   }
 
+  async function handleGenerateRaster() {
+    if (!draftContent || draftContent.trim().length < 20) {
+      setRasterError("Write at least a short draft first so the Art Director can read it.");
+      return;
+    }
+    setRasterError(null);
+    setRasterLoading(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/visuals/raster", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({
+          provider: rasterProvider,
+          style: rasterStyle,
+          title: draftTitle || spec.headline,
+          content: draftContent,
+          povStatement,
+          customDirection: rasterDirection.trim() || undefined,
+          mood: visualIdentity.mood,
+          aspect,
+        }),
+      });
+      const json = await res.json();
+      if (json.usage) onRecordUsage?.(json.usage);
+      if (json.artPrompt) setRasterArtPrompt(json.artPrompt);
+      if (!res.ok) {
+        if (json.needsKey) setInlineKeyOpen(true);
+        setRasterError(json.error || "Raster generation failed.");
+        return;
+      }
+      setRasterImageUrl(json.imageDataUrl);
+    } catch (err) {
+      setRasterError(err instanceof Error ? err.message : "Network error.");
+    } finally {
+      setRasterLoading(false);
+    }
+  }
+
   async function handleDownload() {
+    if (layout === "raster" && rasterImageUrl) {
+      const a = document.createElement("a");
+      a.href = rasterImageUrl;
+      a.download = `selfstack-${rasterProvider}-${aspect.replace(":", "x")}.png`;
+      a.click();
+      return;
+    }
     const targetSvg =
       layout === "custom"
         ? (customContainerRef.current?.querySelector("svg") as SVGSVGElement | null)
@@ -205,7 +284,8 @@ export function PostVisualStudio({
               ["quote", "Pull-Quote"],
               ["flow", "3-Step Flow"],
               ["before_after", "Before → After"],
-              ["custom", "Custom Art Direction"],
+              ["custom", "Custom SVG"],
+              ["raster", "Nano Banana / GPT"],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -242,7 +322,11 @@ export function PostVisualStudio({
           </div>
           <button
             type="button"
-            disabled={downloading || (layout === "custom" && !customSvg)}
+            disabled={
+              downloading ||
+              (layout === "custom" && !customSvg) ||
+              (layout === "raster" && !rasterImageUrl)
+            }
             onClick={handleDownload}
             className="inline-flex items-center gap-1.5 border border-foreground bg-foreground px-3 py-1.5 text-[10px] uppercase tracking-[0.14em] text-background hover:bg-transparent hover:text-foreground disabled:opacity-40"
           >
@@ -251,6 +335,183 @@ export function PostVisualStudio({
           </button>
         </div>
       </div>
+
+      {/* NATIVE RASTER EDITORIAL ENGINE (Nano Banana / GPT Image) */}
+      {layout === "raster" && (
+        <div className="space-y-4 border border-border bg-background/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.18em] text-accent">
+                Editorial Raster Illustration · Nova Pro Art Director
+              </p>
+              <p className="text-[11px] text-muted">
+                Nova Pro translates your post + {palette.label} palette into an
+                editorial art prompt, rendered natively by Nano Banana or GPT Image.
+              </p>
+            </div>
+            <div className="flex border border-border text-[10px]">
+              {(
+                [
+                  ["gemini", "Nano Banana (Gemini)"],
+                  ["openai", "GPT Image (OpenAI)"],
+                ] as const
+              ).map(([p, label]) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setRasterProvider(p)}
+                  className={`px-2.5 py-1.5 uppercase tracking-[0.12em] ${
+                    rasterProvider === p
+                      ? "bg-foreground text-background"
+                      : "text-muted hover:text-foreground"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1 text-[10px]">
+              {(
+                [
+                  ["editorial_print", "Editorial Print"],
+                  ["minimalist_architecture", "Minimalist Arch"],
+                  ["swiss_risograph", "Swiss Risograph"],
+                  ["monochrome_photo", "Monochrome Photo"],
+                ] as const
+              ).map(([s, label]) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setRasterStyle(s)}
+                  className={`border px-2.5 py-1 uppercase tracking-[0.12em] ${
+                    rasterStyle === s
+                      ? "border-accent text-accent"
+                      : "border-border text-muted hover:text-foreground"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setInlineKeyOpen((o) => !o)}
+              className="text-[10px] uppercase tracking-[0.14em] text-muted hover:text-accent"
+            >
+              {inlineKeyOpen ? "Hide API Key" : "BYOK API Key"}
+            </button>
+          </div>
+
+          {inlineKeyOpen && (
+            <div className="grid gap-2 border border-border bg-surface p-3 sm:grid-cols-2">
+              <div>
+                <label className="text-[9px] uppercase tracking-[0.14em] text-muted">
+                  Gemini Key (Nano Banana · Local Browser Only)
+                </label>
+                <input
+                  type="password"
+                  value={inlineGeminiKey}
+                  onChange={(e) => {
+                    setInlineGeminiKey(e.target.value);
+                    window.localStorage.setItem("selfstack_byok_gemini", e.target.value);
+                  }}
+                  placeholder="AIza..."
+                  className="mt-1 w-full border border-border-strong bg-background px-2.5 py-1.5 text-xs focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[9px] uppercase tracking-[0.14em] text-muted">
+                  OpenAI Key (gpt-image-1 · Local Browser Only)
+                </label>
+                <input
+                  type="password"
+                  value={inlineOpenaiKey}
+                  onChange={(e) => {
+                    setInlineOpenaiKey(e.target.value);
+                    window.localStorage.setItem("selfstack_byok_openai", e.target.value);
+                  }}
+                  placeholder="sk-..."
+                  className="mt-1 w-full border border-border-strong bg-background px-2.5 py-1.5 text-xs focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={rasterDirection}
+              onChange={(e) => setRasterDirection(e.target.value)}
+              placeholder="Optional metaphor or art direction (leave blank for Nova Pro to propose automatically)..."
+              className="min-w-0 flex-1 border border-border-strong bg-background px-3 py-2 text-xs text-foreground focus:border-accent focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={rasterLoading}
+              onClick={() => void handleGenerateRaster()}
+              className="inline-flex items-center gap-1.5 border border-accent bg-accent px-3.5 py-2 text-[10px] uppercase tracking-[0.14em] text-background hover:opacity-90 disabled:opacity-50"
+            >
+              {rasterLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ImageIcon className="h-3.5 w-3.5" />
+              )}
+              {rasterLoading ? "Rendering…" : "Generate Raster"}
+            </button>
+          </div>
+
+          {rasterError && (
+            <p className="text-xs text-red-400">{rasterError}</p>
+          )}
+
+          {rasterArtPrompt && (
+            <div className="border border-border bg-surface p-3 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[9px] uppercase tracking-[0.16em] text-accent">
+                  Nova Pro Art-Direction Prompt
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(rasterArtPrompt);
+                    setRasterPromptCopied(true);
+                    setTimeout(() => setRasterPromptCopied(false), 1500);
+                  }}
+                  className="inline-flex items-center gap-1 text-[10px] text-muted hover:text-foreground"
+                >
+                  {rasterPromptCopied ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-500" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" /> Copy Prompt
+                    </>
+                  )}
+                </button>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted">
+                {rasterArtPrompt}
+              </p>
+            </div>
+          )}
+
+          {rasterImageUrl && (
+            <div className="overflow-hidden border border-border shadow-sm">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={rasterImageUrl}
+                alt="Generated Editorial Raster Visual"
+                className="block h-auto w-full"
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* DEEP CUSTOM ART DIRECTION MODE */}
       {layout === "custom" && (
@@ -369,7 +630,7 @@ export function PostVisualStudio({
       )}
 
       {/* Crisp Vector SVG Preview (4 Fast Layouts) */}
-      {layout !== "custom" && (
+      {layout !== "custom" && layout !== "raster" && (
       <div className="overflow-hidden border border-border shadow-sm">
         <svg
           ref={svgRef}
